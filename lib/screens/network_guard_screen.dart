@@ -1,162 +1,150 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../theme/aura_theme.dart';
 import '../services/android_bridge.dart';
+import '../theme/aura_theme.dart';
 import '../widgets/neural_telemetry_wave.dart';
 
 class NetworkGuardScreen extends StatefulWidget {
-  const NetworkGuardScreen({Key? key}) : super(key: key);
+  const NetworkGuardScreen({super.key});
 
   @override
-  State<NetworkGuardScreen> me => _NetworkGuardScreenState();
+  State<NetworkGuardScreen> createState() => _NetworkGuardScreenState();
 }
 
 class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
-  bool _isActive = false;
-  int _blockedCount = 0;
+  bool _isVpnActive = false;
   int _totalQueries = 0;
-  final List<String> _logs = [];
-  StreamSubscription<String>? _logSub;
-  Timer? _statusTimer;
+  int _blockedQueries = 0;
+  StreamSubscription? _telemetrySub;
 
   @override
   void initState() {
     super.initState();
-    _refreshStatus();
-    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) => _refreshStatus());
-    _logSub = AndroidBridge.networkLogs.listen((log) {
-      if (mounted) {
-        setState(() {
-          _logs.insert(0, "["${DateTime.now().toString().substring(11, 19)}"] $log");
-          if (_logs.length > 50) _logs.removeLast();
-        });
-      }
+    _checkVpnStatus();
+    _listenToTelemetry();
+  }
+
+  Future<void> _checkVpnStatus() async {
+    final active = await AndroidBridge.isVpnActive();
+    setState(() {
+      _isVpnActive = active;
     });
   }
 
-  @override
-  void dispose() {
-    _statusTimer?.cancel();
-    _logSub?.cancel();
-    super.dispose();
+  void _listenToTelemetry() {
+    _telemetrySub = AndroidBridge.networkTelemetryStream.listen((data) {
+      if (data is Map) {
+        setState(() {
+          _totalQueries = data['queries'] ?? 0;
+          _blockedQueries = data['blocked'] ?? 0;
+          if (data['status'] == 'ACTIVE') {
+            _isVpnActive = true;
+          }
+        });
+      }
+    }, onError: (_) {});
   }
 
-  Future<void> _refreshStatus() async {
-    final status = await AndroidBridge.getFirewallStatus();
-    if (mounted) {
+  Future<void> _toggleVpn(bool value) async {
+    if (value) {
+      final success = await AndroidBridge.startVpn();
       setState(() {
-        _isActive = status['active'] ?? false;
-        _blockedCount = status['blockedCount'] ?? 0;
-        _totalQueries = status['totalQueries'] ?? 0;
+        _isVpnActive = success;
+      });
+    } else {
+      await AndroidBridge.stopVpn();
+      setState(() {
+        _isVpnActive = false;
       });
     }
   }
 
-  Future<void> _toggleFirewall(bool value) async {
-    if (value) {
-      await AndroidBridge.startFirewall();
-    } else {
-      await AndroidBridge.stopFirewall();
-    }
-    await _refreshStatus();
+  @override
+  void dispose() {
+    _telemetrySub?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AuraTheme.bgColor,
+      backgroundColor: AuraTheme.backgroundDark,
       appBar: AppBar(
-        backgroundColor: AuraTheme.surfaceColor,
-        title: const Text('DNS GUARD & CORTAFUEGOS LOCAL', style: TextStyle(fontFamily: 'monospace', fontSize: 16)),
+        title: const Text('DNS GUARD & FIREWALL LOCAL'),
+        backgroundColor: Colors.transparent,
         elevation: 0,
       ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(16.0),
+          padding: const EdgeInsets.all(24.0),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AuraTheme.surfaceColor,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _isActive ? AuraTheme.accentCyan : AuraTheme.alertRed.withOpacity(0.5)),
+              Card(
+                color: AuraTheme.cardBackground,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(
+                    color: _isVpnActive ? AuraTheme.neonCyan : AuraTheme.alertRed,
+                    width: 1.5,
+                  ),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _isActive ? 'DEFENSA DNS ACTIVA' : 'CORTAFUEGOS DETENIDO',
-                          style: TextStyle(
-                            color: _isActive ? AuraTheme.accentCyan : AuraTheme.alertRed,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                child: Padding(
+                  padding: const EdgeInsets.all(20.0),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ESTADO DEL CORTAFUEGOS',
+                            style: AuraTheme.cyberHeaderStyle.copyWith(fontSize: 14),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Modo Local VPN • 100% Sin Root',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                    Switch(
-                      value: _isActive,
-                      activeColor: AuraTheme.accentCyan,
-                      onChanged: _toggleFirewall,
-                    ),
-                  ],
+                          const SizedBox(height: 6),
+                          Text(
+                            _isVpnActive ? 'PROTECCIÓN ACTIVA' : 'DESCONECTADO',
+                            style: TextStyle(
+                              color: _isVpnActive ? AuraTheme.neonCyan : AuraTheme.alertRed,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Switch(
+                        value: _isVpnActive,
+                        onChanged: _toggleVpn,
+                        activeColor: AuraTheme.neonCyan,
+                        activeTrackColor: AuraTheme.neonCyan.withOpacity(0.3),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 80,
-                child: NeuralTelemetryWave(isActive: _isActive),
+              const SizedBox(height: 24),
+              Text('TELEMETRÍA DE RED EN VIVO', style: AuraTheme.cyberHeaderStyle),
+              const SizedBox(height: 12),
+              Container(
+                height: 160,
+                decoration: BoxDecoration(
+                  color: AuraTheme.cardBackground,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: NeuralTelemetryWave(isActive: _isVpnActive),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 24),
               Row(
                 children: [
-                  Expanded(child: _buildMetricCard('DNS Evaluados', '$_totalQueries', Colors.white)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _buildMetricCard('Bloqueos Malware', '$_blockedCount', AuraTheme.alertRed)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Text('REGISTRO DE AMENAZAS EN TIEMPO REAL', style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.black45,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.white10),
+                  Expanded(
+                    child: _buildMetricTile('CONSULTAS DNS', _totalQueries.toString(), AuraTheme.neonCyan),
                   ),
-                  child: _logs.isEmpty
-                      ? const Center(child: Text('Sin eventos DNS registrados', style: TextStyle(color: Colors.white30, fontSize: 12)))
-                      : ListView.builder(
-                          itemCount: _logs.length,
-                          itemBuilder: (context, index) {
-                            final log = _logs[index];
-                            final isBlocked = log.contains('BLOQUEADO');
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2.0),
-                              child: Text(
-                                log,
-                                style: TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 11,
-                                  color: isBlocked ? AuraTheme.alertRed : AuraTheme.accentCyan,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _buildMetricTile('AMENAZAS BLOQUEADAS', _blockedQueries.toString(), AuraTheme.alertRed),
+                  ),
+                ],
               ),
             ],
           ),
@@ -165,22 +153,22 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
     );
   }
 
-  Widget _buildMetricCard(String title, String value, Color valueColor) {
+  Widget _buildMetricTile(String title, String value, Color accent) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AuraTheme.surfaceColor,
-        borderRadius: BorderRadius.circular(8),
+        color: AuraTheme.cardBackground,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withOpacity(0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          Text(title, style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          Text(value, style: TextStyle(color: valueColor, fontSize: 22, fontWeight: FontWeight.bold)),
+          Text(value, style: TextStyle(color: accent, fontSize: 24, fontWeight: FontWeight.bold)),
         ],
       ),
-     Tham
     );
   }
 }
