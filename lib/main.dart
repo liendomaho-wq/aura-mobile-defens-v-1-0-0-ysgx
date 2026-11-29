@@ -60,11 +60,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         type: BottomNavigationBarType.fixed,
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.graphic_eq),
+            icon: Icon(Icons.show_chart),
             label: 'Pulso',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.dns),
+            icon: Icon(Icons.alt_route),
             label: 'Red VPN',
           ),
           BottomNavigationBarItem(
@@ -72,11 +72,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             label: 'Apps',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.lock_outline),
+            icon: Icon(Icons.wifi_tethering),
             label: 'Wi-Fi/TLS',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.fingerprint),
+            icon: Icon(Icons.find_in_page),
             label: 'Archivos',
           ),
         ],

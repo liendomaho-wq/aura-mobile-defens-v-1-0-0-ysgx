@@ -26,6 +26,7 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
 
   Future<void> _checkVpnStatus() async {
     final active = await AndroidBridge.isVpnActive();
+    if (!mounted) return;
     setState(() {
       _isVpnActive = active;
     });
@@ -33,12 +34,15 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
 
   void _listenToTelemetry() {
     _telemetrySub = AndroidBridge.networkTelemetryStream.listen((data) {
+      if (!mounted) return;
       if (data is Map) {
         setState(() {
-          _totalQueries = data['queries'] ?? 0;
-          _blockedQueries = data['blocked'] ?? 0;
+          _totalQueries = (data['queries'] as num?)?.toInt() ?? 0;
+          _blockedQueries = (data['blocked'] as num?)?.toInt() ?? 0;
           if (data['status'] == 'ACTIVE') {
             _isVpnActive = true;
+          } else if (data['status'] == 'INACTIVE') {
+            _isVpnActive = false;
           }
         });
       }
@@ -48,11 +52,13 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
   Future<void> _toggleVpn(bool value) async {
     if (value) {
       final success = await AndroidBridge.startVpn();
+      if (!mounted) return;
       setState(() {
         _isVpnActive = success;
       });
     } else {
       await AndroidBridge.stopVpn();
+      if (!mounted) return;
       setState(() {
         _isVpnActive = false;
       });
@@ -75,7 +81,7 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
         elevation: 0,
       ),
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,7 +91,9 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                   side: BorderSide(
-                    color: _isVpnActive ? AuraTheme.neonCyan : AuraTheme.alertRed,
+                    color: _isVpnActive
+                        ? AuraTheme.neonCyan
+                        : AuraTheme.alertRed,
                     width: 1.5,
                   ),
                 ),
@@ -99,13 +107,19 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                         children: [
                           Text(
                             'ESTADO DEL CORTAFUEGOS',
-                            style: AuraTheme.cyberHeaderStyle.copyWith(fontSize: 14),
+                            style: AuraTheme.cyberHeaderStyle.copyWith(
+                              fontSize: 14,
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            _isVpnActive ? 'PROTECCIÓN ACTIVA' : 'DESCONECTADO',
+                            _isVpnActive
+                                ? 'PROTECCIÓN ACTIVA'
+                                : 'DESCONECTADO',
                             style: TextStyle(
-                              color: _isVpnActive ? AuraTheme.neonCyan : AuraTheme.alertRed,
+                              color: _isVpnActive
+                                  ? AuraTheme.neonCyan
+                                  : AuraTheme.alertRed,
                               fontWeight: FontWeight.bold,
                               fontSize: 18,
                             ),
@@ -116,14 +130,17 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                         value: _isVpnActive,
                         onChanged: _toggleVpn,
                         activeColor: AuraTheme.neonCyan,
-                        activeTrackColor: AuraTheme.neonCyan.withOpacity(0.3),
+                        activeTrackColor: AuraTheme.neonCyan.withAlpha(76),
                       ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 24),
-              Text('TELEMETRÍA DE RED EN VIVO', style: AuraTheme.cyberHeaderStyle),
+              const Text(
+                'TELEMETRÍA DE RED EN VIVO',
+                style: AuraTheme.cyberHeaderStyle,
+              ),
               const SizedBox(height: 12),
               Container(
                 height: 160,
@@ -132,17 +149,25 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 padding: const EdgeInsets.all(16),
-                child: NeuralTelemetryWave(isActive: _isVpnActive),
+                child: NeuralTelemetryWave(height: 120, isActive: _isVpnActive),
               ),
               const SizedBox(height: 24),
               Row(
                 children: [
                   Expanded(
-                    child: _buildMetricTile('CONSULTAS DNS', _totalQueries.toString(), AuraTheme.neonCyan),
+                    child: _buildMetricTile(
+                      'CONSULTAS DNS',
+                      _totalQueries.toString(),
+                      AuraTheme.neonCyan,
+                    ),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
-                    child: _buildMetricTile('AMENAZAS BLOQUEADAS', _blockedQueries.toString(), AuraTheme.alertRed),
+                    child: _buildMetricTile(
+                      'AMENAZAS BLOQUEADAS',
+                      _blockedQueries.toString(),
+                      AuraTheme.alertRed,
+                    ),
                   ),
                 ],
               ),
@@ -159,14 +184,28 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
       decoration: BoxDecoration(
         color: AuraTheme.cardBackground,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withOpacity(0.3)),
+        border: Border.all(color: accent.withAlpha(76)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+          Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 8),
-          Text(value, style: TextStyle(color: accent, fontSize: 24, fontWeight: FontWeight.bold)),
+          Text(
+            value,
+            style: TextStyle(
+              color: accent,
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );

@@ -16,7 +16,9 @@ class AppAuditor(private val context: Context) {
     fun getInstalledApps(): List<Map<String, Any>> {
         val pm = context.packageManager
         val installedPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of((PackageManager.GET_PERMISSIONS).toLong()))
+            pm.getInstalledPackages(
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+            )
         } else {
             @Suppress("DEPRECATION")
             pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)
@@ -26,25 +28,27 @@ class AppAuditor(private val context: Context) {
         val appList = mutableListOf<Map<String, Any>>()
 
         for (packageInfo in installedPackages) {
-            val isSystemApp = (packageInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val appInfo = packageInfo.applicationInfo ?: continue
+            val isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (isSystemApp) continue
 
             val packageName = packageInfo.packageName
-            val appName = packageInfo.applicationInfo.loadLabel(pm).toString()
+            val appName = appInfo.loadLabel(pm).toString()
             val isSideloaded = checkIsSideloaded(packageName)
             val permissions = getPermissionsList(packageInfo)
             val hasAccessibility = accessibilityPackages.contains(packageName)
             val riskScore = calculateRiskScore(permissions, isSideloaded, hasAccessibility)
 
-            val appData = mapOf(
-                "packageName" to packageName,
-                "appName" to appName,
-                "isSideloaded" to isSideloaded,
-                "riskScore" to riskScore,
-                "permissions" to permissions,
-                "hasAccessibility" to hasAccessibility
+            appList.add(
+                mapOf(
+                    "packageName" to packageName,
+                    "appName" to appName,
+                    "isSideloaded" to isSideloaded,
+                    "riskScore" to riskScore,
+                    "permissions" to permissions,
+                    "hasAccessibility" to hasAccessibility
+                )
             )
-            appList.add(appData)
         }
 
         return appList.sortedByDescending { it["riskScore"] as Int }
@@ -69,7 +73,8 @@ class AppAuditor(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val sourceInfo = pm.getInstallSourceInfo(packageName)
                 val installer = sourceInfo.installingPackageName
-                installer == null || (installer != "com.android.vending" && installer != "com.google.android.feedback")
+                installer == null ||
+                    (installer != "com.android.vending" && installer != "com.google.android.feedback")
             } else {
                 @Suppress("DEPRECATION")
                 val installer = pm.getInstallerPackageName(packageName)
@@ -96,17 +101,26 @@ class AppAuditor(private val context: Context) {
     }
 
     private fun getActiveAccessibilityServices(): Set<String> {
-        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return emptySet()
-        val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            ?: return emptySet()
+        val enabledServices = am.getEnabledAccessibilityServiceList(
+            AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+        )
         return enabledServices.mapNotNull { it.resolveInfo?.serviceInfo?.packageName }.toSet()
     }
 
-    private fun calculateRiskScore(permissions: List<String>, isSideloaded: Boolean, hasAccessibility: Boolean): Int {
+    private fun calculateRiskScore(
+        permissions: List<String>,
+        isSideloaded: Boolean,
+        hasAccessibility: Boolean
+    ): Int {
         var score = 10
         if (isSideloaded) score += 30
         if (hasAccessibility) score += 35
         if (permissions.contains("android.permission.SYSTEM_ALERT_WINDOW")) score += 20
-        if (permissions.contains("android.permission.READ_SMS") || permissions.contains("android.permission.RECEIVE_SMS")) score += 15
+        if (permissions.contains("android.permission.READ_SMS") ||
+            permissions.contains("android.permission.RECEIVE_SMS")
+        ) score += 15
         if (permissions.contains("android.permission.RECORD_AUDIO")) score += 10
         if (permissions.contains("android.permission.CAMERA")) score += 10
         if (permissions.contains("android.permission.ACCESS_BACKGROUND_LOCATION")) score += 15

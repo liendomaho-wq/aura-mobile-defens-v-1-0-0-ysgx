@@ -22,18 +22,19 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
   }
 
   Future<void> _fetchTelemetry() async {
+    if (!mounted) return;
     setState(() => _isChecking = true);
     final data = await AndroidBridge.getSystemTelemetry();
+    if (!mounted) return;
     setState(() {
       _isChecking = false;
+      final rooted = data['isRooted'] == true;
       _posture = SecurityPosture(
-        score: data['threatScore'] ?? 95,
-        status: (data['isRooted'] == true)
-            ? DefenseStatus.critical
-            : DefenseStatus.optimal,
-        activeThreats: (data['isRooted'] == true) ? 1 : 0,
-        vpnProtected: data['vpnActive'] ?? true,
-        systemIntegrity: !(data['isRooted'] ?? false),
+        score: (data['threatScore'] as num?)?.toInt() ?? 95,
+        status: rooted ? DefenseStatus.critical : DefenseStatus.optimal,
+        activeThreats: rooted ? 1 : 0,
+        vpnProtected: data['vpnActive'] == true,
+        systemIntegrity: !rooted,
       );
     });
   }
@@ -48,9 +49,38 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('AURA MO', style: TextStyle(color: AuraTheme.cyanNeon, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 2)),
-              const SizedBox(height: 4),
-              const Text('Pulso de Ciberdefensa', style: TextStyle(color: AuraTheme.textWhite, fontSize: 24, fontWeight: FontWeight.bold)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'AURA MO',
+                        style: TextStyle(
+                          color: AuraTheme.cyanNeon,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 2,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'Pulso de Ciberdefensa',
+                        style: TextStyle(
+                          color: AuraTheme.textWhite,
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.bolt, color: AuraTheme.cyanNeon),
+                    onPressed: _isChecking ? null : _fetchTelemetry,
+                  ),
+                ],
+              ),
               const SizedBox(height: 16),
               Container(
                 decoration: AuraTheme.glassDecoration,
@@ -60,12 +90,31 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('POSTURA GENERAL', style: TextStyle(color: AuraTheme.textMuted, fontSize: 12, fontWeight: FontWeight.w600)),
+                        const Text(
+                          'POSTURA GENERAL',
+                          style: TextStyle(
+                            color: AuraTheme.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(color: AuraTheme.cyanNeon.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
-                          child: Text('${_posture.score} / 100', style: const TextStyle(color: AuraTheme.cyanNeon, fontWeight: FontWeight.bold)),
-                        )
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AuraTheme.cyanNeon.withAlpha(38),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${_posture.score} / 100',
+                            style: const TextStyle(
+                              color: AuraTheme.cyanNeon,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -74,21 +123,62 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _buildMetric('Integridad', _posture.systemIntegrity ? 'Nativa' : 'Riesgo', AuraTheme.cyanNeon),
-                        _buildMetric('Filtro Network', _posture.vpnProtected ? 'Activo' : 'Inactivo', AuraTheme.purpleNeural),
-                        _buildMetric('Amenazas', '${_posture.activeThreats}', _posture.activeThreats > 0 ? AuraTheme.alertCritical : AuraTheme.alertSafe),
+                        _buildMetric(
+                          'Integridad',
+                          _posture.systemIntegrity ? 'Nativa' : 'Riesgo',
+                          AuraTheme.cyanNeon,
+                        ),
+                        _buildMetric(
+                          'Filtro Network',
+                          _posture.vpnProtected ? 'Activo' : 'Inactivo',
+                          AuraTheme.purpleNeural,
+                        ),
+                        _buildMetric(
+                          'Amenazas',
+                          '${_posture.activeThreats}',
+                          _posture.activeThreats > 0
+                              ? AuraTheme.alertCritical
+                              : AuraTheme.alertSafe,
+                        ),
                       ],
-                    )
+                    ),
                   ],
                 ),
               ),
               const SizedBox(height: 20),
-              const Text('MOTORES EN TIEMPO REAL', style: TextStyle(color: AuraTheme.textMuted, fontSize: 12, fontWeight: FontWeight.bold)),
+              const Text(
+                'MOTORES EN TIEMPO REAL',
+                style: TextStyle(
+                  color: AuraTheme.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 12),
-              _buildEngineStatus('Red VPN Local', 'Bucle de filtrado e inspección DNS', Icons.alt_route, AuraTheme.cyanNeon),
-              _buildEngineStatus('Auditoría de Apps', 'Validación APK y permisos de riesgo', Icons.apps, AuraTheme.purpleNeural),
-              _buildEngineStatus('Vigilancia Wi-Fi / TLS', 'Detección ARP Spoofing y TLS MitM', Icons.wifi_tethering, AuraTheme.cyanNeon),
-              _buildEngineStatus('Integridad de Archivos', 'Rastreador SHA-256 de almacenamiento', Icons.find_in_page, AuraTheme.purpleNeural),
+              _buildEngineStatus(
+                'Red VPN Local',
+                'Bucle de filtrado e inspección DNS',
+                Icons.dns,
+                AuraTheme.cyanNeon,
+              ),
+              _buildEngineStatus(
+                'Auditoría de Apps',
+                'Validación APK y permisos de riesgo',
+                Icons.grid_view,
+                AuraTheme.purpleNeural,
+              ),
+              _buildEngineStatus(
+                'Vigilancia Wi-Fi / TLS',
+                'Detección ARP Spoofing y TLS MitM',
+                Icons.router,
+                AuraTheme.cyanNeon,
+              ),
+              _buildEngineStatus(
+                'Integridad de Archivos',
+                'Rastreador SHA-256 de almacenamiento',
+                Icons.fingerprint,
+                AuraTheme.purpleNeural,
+              ),
             ],
           ),
         ),
@@ -99,14 +189,29 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
   Widget _buildMetric(String label, String value, Color color) {
     return Column(
       children: [
-        Text(value, style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.bold)),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         const SizedBox(height: 2),
-        Text(label, style: const TextStyle(color: AuraTheme.textMuted, fontSize: 11)),
+        Text(
+          label,
+          style: const TextStyle(color: AuraTheme.textMuted, fontSize: 11),
+        ),
       ],
     );
   }
 
-  Widget _buildEngineStatus(String title, String desc, IconData icon, Color accent) {
+  Widget _buildEngineStatus(
+    String title,
+    String desc,
+    IconData icon,
+    Color accent,
+  ) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -119,8 +224,21 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(color: AuraTheme.textWhite, fontWeight: FontWeight.w600, fontSize: 14)),
-                Text(desc, style: const TextStyle(color: AuraTheme.textMuted, fontSize: 12)),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: AuraTheme.textWhite,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                Text(
+                  desc,
+                  style: const TextStyle(
+                    color: AuraTheme.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
               ],
             ),
           ),

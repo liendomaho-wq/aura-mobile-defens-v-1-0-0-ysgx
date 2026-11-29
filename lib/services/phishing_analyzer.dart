@@ -16,21 +16,37 @@ class PhishingAnalysisResult {
   });
 
   Map<String, dynamic> toJson() => {
-    'url': url,
-    'isSuspicious': isSuspicious,
-    'riskScore': riskScore,
-    'detectedThreats': detectedThreats,
-    'timestamp': timestamp.toIso8601String(),
-  };
+        'url': url,
+        'isSuspicious': isSuspicious,
+        'riskScore': riskScore,
+        'detectedThreats': detectedThreats,
+        'timestamp': timestamp.toIso8601String(),
+      };
 }
 
 class PhishingAnalyzer {
   static const List<String> highRiskTlds = [
-    '.zip', '.mov', '.top', '.xyz', '.work', '.click', '.gq', '.ml', '.cf', '.tk'
+    '.zip',
+    '.mov',
+    '.top',
+    '.xyz',
+    '.work',
+    '.click',
+    '.gq',
+    '.ml',
+    '.cf',
+    '.tk',
   ];
 
   static const List<String> keywords = [
-    'login', 'verify', 'update', 'banking', 'secure', 'account', 'wallet', 'paypal'
+    'login',
+    'verify',
+    'update',
+    'banking',
+    'secure',
+    'account',
+    'wallet',
+    'paypal',
   ];
 
   static PhishingAnalysisResult analyzeUrl(String input) {
@@ -38,7 +54,8 @@ class PhishingAnalyzer {
     final threats = <String>[];
     int score = 0;
 
-    Uri? uri = Uri.tryParse(rawUrl.startsWith('http') ? rawUrl : 'http://$rawUrl');
+    final uri =
+        Uri.tryParse(rawUrl.startsWith('http') ? rawUrl : 'http://$rawUrl');
     final host = uri?.host.toLowerCase() ?? '';
 
     if (host.contains('xn--')) {
@@ -46,7 +63,7 @@ class PhishingAnalyzer {
       threats.add('Ataque Homógrafo Punycode (IDN spoofing)');
     }
 
-    final ipRegex = RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\"$');
+    final ipRegex = RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$');
     if (ipRegex.hasMatch(host)) {
       score += 35;
       threats.add('Dirección IP directa detectada en lugar de dominio');

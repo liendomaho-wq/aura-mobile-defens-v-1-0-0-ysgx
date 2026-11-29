@@ -1,3 +1,31 @@
+enum DefenseStatus { optimal, warning, critical }
+
+class SecurityPosture {
+  final int score;
+  final DefenseStatus status;
+  final int activeThreats;
+  final bool vpnProtected;
+  final bool systemIntegrity;
+
+  const SecurityPosture({
+    required this.score,
+    required this.status,
+    required this.activeThreats,
+    required this.vpnProtected,
+    required this.systemIntegrity,
+  });
+
+  factory SecurityPosture.initial() {
+    return const SecurityPosture(
+      score: 96,
+      status: DefenseStatus.optimal,
+      activeThreats: 0,
+      vpnProtected: false,
+      systemIntegrity: true,
+    );
+  }
+}
+
 class PulseTelemetry {
   final String status;
   final int integrityScore;
@@ -73,7 +101,10 @@ class AppAuditItem {
       appName: map['appName']?.toString() ?? 'Unknown App',
       isSideloaded: map['isSideloaded'] as bool? ?? false,
       riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
-      permissions: (map['permissions'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      permissions: (map['permissions'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
       hasAccessibility: map['hasAccessibility'] as bool? ?? false,
     );
   }

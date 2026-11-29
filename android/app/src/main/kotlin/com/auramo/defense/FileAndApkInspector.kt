@@ -11,17 +11,17 @@ class FileAndApkInspector(private val context: Context) {
     fun inspectUri(uri: Uri): Map<String, Any?> {
         val sha256 = calculateSHA256(uri)
         val apkDetails = tryInspectApk(uri)
-        
+
         val result = mutableMapOf<String, Any?>(
             "uri" to uri.toString(),
             "sha256" to sha256,
             "isApk" to (apkDetails != null)
         )
-        
+
         if (apkDetails != null) {
             result.putAll(apkDetails)
         }
-        
+
         return result
     }
 
@@ -45,6 +45,7 @@ class FileAndApkInspector(private val context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun tryInspectApk(uri: Uri): Map<String, Any?>? {
         return try {
             val tempFile = java.io.File(context.cacheDir, "temp_inspect.apk")
@@ -53,27 +54,26 @@ class FileAndApkInspector(private val context: Context) {
                     input.copyTo(output)
                 }
             }
-            
+
             val pm = context.packageManager
             val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES
             val info = pm.getPackageArchiveInfo(tempFile.absolutePath, flags)
-            
             tempFile.delete()
-            
+
             if (info != null) {
                 val permissions = info.requestedPermissions?.toList() ?: emptyList<String>()
                 val dangerousPerms = permissions.filter {
                     it.contains("INSTALL_PACKAGES") ||
-                    it.contains("SYSTEM_ALERT_WINDOW") ||
-                    it.contains("READ_SMS") ||
-                    it.contains("RECEIVE_SMS") ||
-                    it.contains("SEND_SMS") ||
-                    it.contains("CAMERA") ||
-                    it.contains("RECORD_AUDIO") ||
-                    it.contains("ACCESS_FINE_LOCATION") ||
-                    it.contains("WRITE_EXTERNAL_STORAGE")
+                        it.contains("SYSTEM_ALERT_WINDOW") ||
+                        it.contains("READ_SMS") ||
+                        it.contains("RECEIVE_SMS") ||
+                        it.contains("SEND_SMS") ||
+                        it.contains("CAMERA") ||
+                        it.contains("RECORD_AUDIO") ||
+                        it.contains("ACCESS_FINE_LOCATION") ||
+                        it.contains("WRITE_EXTERNAL_STORAGE")
                 }
-                
+
                 mapOf(
                     "packageName" to info.packageName,
                     "versionName" to (info.versionName ?: "Unknown"),
