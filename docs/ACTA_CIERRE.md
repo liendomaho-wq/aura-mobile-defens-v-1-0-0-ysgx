@@ -1,6 +1,6 @@
 # Acta de Junta General — AURA MOBILE DEFENS (V-1.0.0
 
-- **Rama de entrega**: `feat/mejora-6nu1`
+- **Rama de entrega**: `feat/mejora-7ofi`
 - **Stack detectado**: Flutter / Android APK (20 archivos)
 - **Motor IA usado**: gemini (6 archivos generados)
 - **Pruebas QA**: Presentes ✓
