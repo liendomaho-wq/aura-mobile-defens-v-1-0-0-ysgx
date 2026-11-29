@@ -1,22 +1,24 @@
 import 'package:flutter/material.dart';
 import 'screens/pulse_home_screen.dart';
-import 'screens/connectivity_screen.dart';
-import 'screens/app_audit_screen.dart';
 import 'screens/network_guard_screen.dart';
+import 'screens/app_audit_screen.dart';
+import 'screens/connectivity_screen.dart';
 import 'screens/file_inspector_screen.dart';
 import 'theme/aura_theme.dart';
 
 void main() {
-  runApp(const AuraApp());
+  runApp(const AuraMobileDefenseApp());
 }
 
-class AuraApp extends StatelessWidget {
-  const AuraApp({super.key});
+typedef AuraApp = AuraMobileDefenseApp;
+
+class AuraMobileDefenseApp extends StatelessWidget {
+  const AuraMobileDefenseApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AURA Mobile Defense',
+      title: 'Aura Mo',
       debugShowCheckedModeBanner: false,
       theme: AuraTheme.darkTheme,
       home: const MainNavigationScreen(),
@@ -36,9 +38,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   final List<Widget> _screens = [
     const PulseHomeScreen(),
-    const ConnectivityScreen(),
-    const AppAuditScreen(),
     const NetworkGuardScreen(),
+    const AppAuditScreen(),
+    const ConnectivityScreen(),
     const FileInspectorScreen(),
   ];
 
@@ -57,15 +59,27 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         unselectedItemColor: Colors.white38,
         type: BottomNavigationBarType.fixed,
         items: const [
-          BottomNavigationBarThemeData(label: 'Pulso'),
-          BottomNavigationBarThemeData(label: 'Red VPN'),
-          BottomNavigationBarThemeData(label: 'Apps'),
-          BottomNavigationBarThemeData(label: 'Wi-Fi/TLS'),
-          BottomNavigationBarThemeData(label: 'Archivos'),
-        ].map((e) => BottomNavigationBarItem(
-          icon: const Icon(Icons.security),
-          label: e.label,
-        )).toList(),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.graphic_eq),
+            label: 'Pulso',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.dns),
+            label: 'Red VPN',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.apps),
+            label: 'Apps',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.lock_outline),
+            label: 'Wi-Fi/TLS',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.fingerprint),
+            label: 'Archivos',
+          ),
+        ],
       ),
     );
   }
