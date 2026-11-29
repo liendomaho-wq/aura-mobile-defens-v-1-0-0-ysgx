@@ -1,38 +1,47 @@
-import 'dart:async';
 import 'package:flutter/services.dart';
 
 class AndroidBridge {
-  static const MethodChannel _methodChannel = MethodChannel('com.auramo.defense/network_guard');
-  static const EventChannel _eventChannel = EventChannel('com.auramo.defense/network_events');
+  static const MethodChannel _methodChannel = MethodChannel('com.auramo.defense/vpn_control');
+  static const EventChannel _eventChannel = EventChannel('com.auramo.defense/network_stream');
 
-  static Future<bool> startFirewall() async {
+  static Future<bool> startVpn() async {
     try {
-      final bool result = await _methodChannel.invokeMethod('startFirewall');
+      final bool result = await _methodChannel.invokeMethod('startVpn');
       return result;
     } on PlatformException catch (_) {
       return false;
     }
   }
 
-  static Future<bool> stopFirewall() async {
+  static Future<bool> stopVpn() async {
     try {
-      final bool result = await _methodChannel.invokeMethod('stopFirewall');
+      final bool result = await _methodChannel.invokeMethod('stopVpn');
       return result;
     } on PlatformException catch (_) {
       return false;
     }
   }
 
-  static Future<Map<String, dynamic>> getFirewallStatus() async {
+  static Future<bool> isVpnActive() async {
     try {
-      final Map<dynamic, dynamic> result = await _methodChannel.invokeMethod('getFirewallStatus');
-      return Map<String, dynamic>.from(result);
+      final bool result = await _methodChannel.invokeMethod('isVpnActive');
+      return result;
     } on PlatformException catch (_) {
-      return {'active': false, 'blockedCount': 0, 'totalQueries': 0};
+      return false;
     }
   }
 
-  static Stream<String> get networkLogs {
-    return _eventChannel.receiveBroadcastStream().map((event) => event.toString());
+  static Future<Map<String, dynamic>> getTelemetryStats() async {
+    try {
+      final Map<dynamic, dynamic>? result = await _methodChannel.invokeMethod('getTelemetryStats');
+      if (result != null) {
+        return Map<String, dynamic>.from(result);
+      }
+    } on PlatformException catch (_) {}
+    return {'queries': 0, 'blocked': 0};
+  }
+
+  static Stream<dynamic> get networkTelemetryStream {
+    return _eventChannel.receiveBroadcastStream();
   }
 }
