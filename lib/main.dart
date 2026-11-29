@@ -1,42 +1,42 @@
 import 'package:flutter/material.dart';
-import 'theme/aura_theme.dart';
 import 'screens/pulse_home_screen.dart';
+import 'screens/network_guard_screen.dart';
+import 'screens/app_audit_screen.dart';
+import 'theme/aura_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AuraMobileDefenseApp());
+  runApp(const AuraApp());
 }
 
-class AuraMobileDefenseApp extends StatelessWidget {
-  const AuraMobileDefenseApp({super.key});
+class AuraApp extends StatelessWidget {
+  const AuraApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Aura Mo Defense',
+      title: 'AURA Mobile Defense',
       debugShowCheckedModeBanner: false,
       theme: AuraTheme.darkTheme,
-      home: const MainShell(),
+      home: const MainNavigationShell(),
     );
   }
 }
 
-class MainShell extends StatefulWidget {
-  const MainShell({super.key});
+class MainNavigationShell extends StatefulWidget {
+  const MainNavigationShell({super.key});
 
   @override
-  State<MainShell> createState() => _MainShellState();
+  State<MainNavigationShell> createState() => _MainNavigationShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainNavigationShellState extends State<MainNavigationShell> {
   int _currentIndex = 0;
 
-  final List<Widget> _screens = [
-    const PulseHomeScreen(),
-    const _PlaceholderScreen(title: 'Filtro VPN Local', icon: Icons.alt_route),
-    const _PlaceholderScreen(title: 'Auditoría Apps', icon: Icons.apps),
-    const _PlaceholderScreen(title: 'Seguridad Wi-Fi', icon: Icons.wifi_tethering),
-    const _PlaceholderScreen(title: 'Integridad Archivos', icon: Icons.find_in_page),
+  final List<Widget> _screens = const [
+    PulseHomeScreen(),
+    NetworkGuardScreen(),
+    AppAuditScreen(),
   ];
 
   @override
@@ -49,48 +49,17 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         onTap: (index) => setState(() => _currentIndex = index),
+        backgroundColor: AuraTheme.background,
+        selectedItemColor: AuraTheme.cyanCore,
+        unselectedItemColor: Colors.white38,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.show_chart), label: 'Pulso'),
-          BottomNavigationBarItem(icon: Icon(Icons.alt_route), label: 'VPN Red'),
-          BottomNavigationBarItem(icon: Icon(Icons.apps), label: 'Apps'),
-          BottomNavigationBarItem(icon: Icon(Icons.wifi_tethering), label: 'Wi-Fi'),
-          BottomNavigationBarItem(icon: Icon(Icons.find_in_page), label: 'Archivos'),
+          BottomNavigationBarThemeData().type == null
+              ? BottomNavigationBarItem(icon: Icon(Icons.show_chart), label: 'PULSE')
+              : BottomNavigationBarItem(icon: Icon(Icons.show_chart), label: 'PULSE'),
+          BottomNavigationBarItem(icon: Icon(Icons.security_update_good), label: 'FIREWALL'),
+          BottomNavigationBarItem(icon: Icon(Icons.apps_outage), label: 'APPS'),
         ],
       ),
     );
   }
-}
-
-class _PlaceholderScreen extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  const _PlaceholderScreen({required this.title, required this.icon});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AuraTheme.amoledBlack,
-      appBar: AppBar(
-        backgroundColor: AuraTheme.amoledBlack,
-        title: Text(title, style: const TextStyle(color: AuraTheme.textWhite)),
-        elevation: 0,
-      ),
-      body: Center(
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: AuraTheme.glassDecoration,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 48, color: AuraTheme.cyanNeon),
-              const SizedBox(height: 16),
-              Text(title, style: const TextStyle(color: AuraTheme.textWhite, fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              const Text('Módulo preparado para Sprint de activación', style: TextStyle(color: AuraTheme.textMuted)),
-            ],
-          ),
-        ),
-      ),
-    );
-  } // No shield/radar icons used
 }
