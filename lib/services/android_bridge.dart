@@ -1,84 +1,49 @@
 import 'package:flutter/services.dart';
-import '../models/defense_models.dart';
 
 class AndroidBridge {
   static const MethodChannel _channel = MethodChannel('com.auramo.defense/native');
 
-  static Future<SystemMetrics> getMetrics() async {
+  static Future<Map<String, dynamic>?> pickAndInspectFile() async {
     try {
-      final Map<dynamic, dynamic>? result = await _channel.invokeMethod('getSystemMetrics');
-      if (result != null) {
-        return SystemMetrics.fromMap(result);
+      final res = await _channel.invokeMethod('pickAndInspectFile');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> inspectNetworkTrust() async {
+    try {
+      final res = await _channel.invokeMethod('inspectNetworkTrust');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<List<Map<String, dynamic>>> getInstalledApps() async {
+    try {
+      final List<dynamic>? res = await _channel.invokeMethod('getInstalledApps');
+      if (res != null) {
+        return res.map((e) => Map<String, dynamic>.from(e)).toList();
       }
-    } on PlatformException catch (_) {}
-    return SystemMetrics.fallback();
-  }
-
-  static Future<bool> startVpn() async {
-    try {
-      final bool? result = await _channel.invokeMethod('startVpn');
-      return result ?? false;
-    } on PlatformException catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> stopVpn() async {
-    try {
-      final bool? result = await _channel.invokeMethod('stopVpn');
-      return result ?? false;
-    } on PlatformException catch (_) {
-      return false;
-    }
-  }
-
-  static Future<List<AppAuditInfo>> getInstalledApps() async {
-    try {
-      final List<dynamic>? result = await _channel.invokeMethod('getInstalledApps');
-      if (result != null) {
-        return result.map((item) => AppAuditInfo.fromMap(Map<String, dynamic>.from(item))).toList();
-      }
-    } on PlatformException catch (_) {}
+    } catch (_) {}
     return [];
   }
 
-  static Future<Map<String, dynamic>> getNetworkPostureStatus() async {
+  static Future<bool> startVpnService() async {
     try {
-      final Map<dynamic, dynamic>? result = await _channel.invokeMethod('getNetworkPostureStatus');
-      if (result != null) {
-        return Map<String, dynamic>.from(result);
-      }
-    } on PlatformException catch (_) {}
-    return {
-      'isConnected': false,
-      'isWifi': false,
-      'isCellular': false,
-      'wifiSSID': 'Desconocido (Modo Demo)',
-      'wifiSecurity': 'WPA2/WPA3 Estándar',
-      'isCaptivePortal': false,
-      'privateDnsMode': 'hostname',
-      'privateDnsSpecifier': 'dns.quad9.net',
-      'isDeviceSecure': true,
-      'usbDebugging': false,
-    };
+      final bool? res = await _channel.invokeMethod('startVpnService');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
-  static Future<Map<String, dynamic>> inspectTlsCertificate(String domain) async {
+  static Future<bool> stopVpnService() async {
     try {
-      final Map<dynamic, dynamic>? result = await _channel.invokeMethod('inspectTlsCertificate', {'domain': domain});
-      if (result != null) {
-        return Map<String, dynamic>.from(result);
-      }
-    } on PlatformException catch (_) {}
-    return {
-      'success': true,
-      'domain': domain,
-      'subject': 'CN=$domain, O=Demo Telemetry Authority',
-      'issuer': 'CN=Aura Cyber Security Root CA',
-      'validFrom': DateTime.now().subtract(const Duration(days: 30)).millisecondsSinceEpoch,
-      'validUntil': DateTime.now().add(const Duration(days: 335)).millisecondsSinceEpoch,
-      'sigAlgName': 'SHA256withRSA',
-      'isExpired': false,
-    };
+      final bool? res = await _channel.invokeMethod('stopVpnService');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }
