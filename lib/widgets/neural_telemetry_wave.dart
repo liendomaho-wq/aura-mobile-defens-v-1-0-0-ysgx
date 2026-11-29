@@ -4,7 +4,13 @@ import '../theme/aura_theme.dart';
 
 class NeuralTelemetryWave extends StatefulWidget {
   final double height;
-  const NeuralTelemetryWave({super.key, this.height = 140});
+  final bool isActive;
+
+  const NeuralTelemetryWave({
+    super.key,
+    this.height = 140,
+    this.isActive = true,
+  });
 
   @override
   State<NeuralTelemetryWave> createState() => _NeuralTelemetryWaveState();
@@ -36,7 +42,10 @@ class _NeuralTelemetryWaveState extends State<NeuralTelemetryWave>
       builder: (context, child) {
         return CustomPaint(
           size: Size(double.infinity, widget.height),
-          painter: _SineWavePainter(_controller.value),
+          painter: _SineWavePainter(
+            _controller.value,
+            isActive: widget.isActive,
+          ),
         );
       },
     );
@@ -45,17 +54,19 @@ class _NeuralTelemetryWaveState extends State<NeuralTelemetryWave>
 
 class _SineWavePainter extends CustomPainter {
   final double progress;
-  _SineWavePainter(this.progress);
+  final bool isActive;
+
+  _SineWavePainter(this.progress, {required this.isActive});
 
   @override
   void paint(Canvas canvas, Size size) {
     final paintCyan = Paint()
-      ..color = AuraTheme.cyanNeon.withOpacity(0.8)
+      ..color = AuraTheme.cyanNeon.withAlpha(isActive ? 204 : 90)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0;
 
     final paintPurple = Paint()
-      ..color = AuraTheme.purpleNeural.withOpacity(0.6)
+      ..color = AuraTheme.purpleNeural.withAlpha(isActive ? 153 : 70)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
 
@@ -64,10 +75,12 @@ class _SineWavePainter extends CustomPainter {
 
     final midY = size.height / 2;
     final phase = progress * 2 * math.pi;
+    final ampCyan = isActive ? 20.0 : 5.0;
+    final ampPurple = isActive ? 15.0 : 4.0;
 
     for (double x = 0; x <= size.width; x += 2) {
-      final yCyan = midY + math.sin((x / size.width * 4 * math.pi) + phase) * 20;
-      final yPurple = midY + math.cos((x / size.width * 3 * math.pi) - phase) * 15;
+      final yCyan = midY + math.sin((x / size.width * 4 * math.pi) + phase) * ampCyan;
+      final yPurple = midY + math.cos((x / size.width * 3 * math.pi) - phase) * ampPurple;
 
       if (x == 0) {
         pathCyan.moveTo(x, yCyan);
@@ -81,14 +94,13 @@ class _SineWavePainter extends CustomPainter {
     canvas.drawPath(pathPurple, paintPurple);
     canvas.drawPath(pathCyan, paintCyan);
 
-    // Neural telemetry data nodes along the wave
     final nodePaint = Paint()
-      ..color = AuraTheme.cyanNeon
+      ..color = isActive ? AuraTheme.cyanNeon : AuraTheme.textMuted
       ..style = PaintingStyle.fill;
 
     for (int i = 1; i <= 4; i++) {
       final nodeX = (size.width / 5) * i;
-      final nodeY = midY + math.sin((nodeX / size.width * 4 * math.pi) + phase) * 20;
+      final nodeY = midY + math.sin((nodeX / size.width * 4 * math.pi) + phase) * ampCyan;
       canvas.drawCircle(Offset(nodeX, nodeY), 4, nodePaint);
     }
   }
