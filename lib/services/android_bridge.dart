@@ -1,39 +1,38 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
 
 class AndroidBridge {
-  static const MethodChannel _channel =
-      MethodChannel('com.auramo.defense/native');
+  static const MethodChannel _methodChannel = MethodChannel('com.auramo.defense/network_guard');
+  static const EventChannel _eventChannel = EventChannel('com.auramo.defense/network_events');
 
-  static Future<Map<String, dynamic>> getSystemTelemetry() async {
+  static Future<bool> startFirewall() async {
     try {
-      final Map<dynamic, dynamic>? result =
-          await _channel.invokeMethod('getTelemetry');
-      if (result != null) {
-        return Map<String, dynamic>.from(result);
-      }
-    } on MissingPluginException {
-      // Safe fallback for testing on non-Android platforms or preview mode
-      return {
-        'isRooted': false,
-        'vpnActive': false,
-        'threatScore': 98,
-        'wifiSsid': 'Aura-Secured-Net',
-        'status': 'Simulated/Platform Native Bridge Fallback'
-      };
-    } catch (e) {
-      return {'error': e.toString(), 'isRooted': false, 'threatScore': 0};
+      final bool result = await _methodChannel.invokeMethod('startFirewall');
+      return result;
+    } on PlatformException catch (_) {
+      return false;
     }
-    return {'isRooted': false, 'threatScore': 100};
   }
 
-  static Future<bool> checkRootStatus() async {
+  static Future<bool> stopFirewall() async {
     try {
-      final bool isRooted = await _channel.invokeMethod('checkRoot');
-      return isRooted;
-    } on MissingPluginException {
-      return false;
-    } catch (_) {
+      final bool result = await _methodChannel.invokeMethod('stopFirewall');
+      return result;
+    } on PlatformException catch (_) {
       return false;
     }
+  }
+
+  static Future<Map<String, dynamic>> getFirewallStatus() async {
+    try {
+      final Map<dynamic, dynamic> result = await _methodChannel.invokeMethod('getFirewallStatus');
+      return Map<String, dynamic>.from(result);
+    } on PlatformException catch (_) {
+      return {'active': false, 'blockedCount': 0, 'totalQueries': 0};
+    }
+  }
+
+  static Stream<String> get networkLogs {
+    return _eventChannel.receiveBroadcastStream().map((event) => event.toString());
   }
 }
