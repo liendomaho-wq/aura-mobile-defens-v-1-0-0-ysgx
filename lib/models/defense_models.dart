@@ -1,39 +1,80 @@
-enum DefenseStatus { optimal, warning, critical }
-
-class SecurityPosture {
-  final int score;
-  final DefenseStatus status;
+class PulseTelemetry {
+  final String status;
+  final int integrityScore;
   final int activeThreats;
-  final bool vpnProtected;
-  final bool systemIntegrity;
+  final int nodesMonitored;
+  final String vpnStatus;
 
-  const SecurityPosture({
-    required this.score,
+  const PulseTelemetry({
     required this.status,
+    required this.integrityScore,
     required this.activeThreats,
-    required this.vpnProtected,
-    required this.systemIntegrity,
+    required this.nodesMonitored,
+    required this.vpnStatus,
   });
 
-  factory SecurityPosture.initial() => const SecurityPosture(
-        score: 95,
-        status: DefenseStatus.optimal,
-        activeThreats: 0,
-        vpnProtected: true,
-        systemIntegrity: true,
-      );
+  factory PulseTelemetry.fromMap(Map<dynamic, dynamic> map) {
+    return PulseTelemetry(
+      status: map['status']?.toString() ?? 'STABLE',
+      integrityScore: (map['integrityScore'] as num?)?.toInt() ?? 100,
+      activeThreats: (map['activeThreats'] as num?)?.toInt() ?? 0,
+      nodesMonitored: (map['nodesMonitored'] as num?)?.toInt() ?? 0,
+      vpnStatus: map['vpnStatus']?.toString() ?? 'DISCONNECTED',
+    );
+  }
+
+  factory PulseTelemetry.fallback() {
+    return const PulseTelemetry(
+      status: 'STABLE',
+      integrityScore: 99,
+      activeThreats: 0,
+      nodesMonitored: 128,
+      vpnStatus: 'DISCONNECTED',
+    );
+  }
 }
 
-class TelemetryEvent {
-  final String timestamp;
-  final String module;
-  final String description;
-  final DefenseStatus severity;
+class DnsLogItem {
+  final String id;
+  final String domain;
+  final bool isBlocked;
+  final DateTime timestamp;
+  final String category;
 
-  TelemetryEvent({
+  const DnsLogItem({
+    required this.id,
+    required this.domain,
+    required this.isBlocked,
     required this.timestamp,
-    required this.module,
-    required this.description,
-    required this.severity,
+    required this.category,
   });
+}
+
+class AppAuditItem {
+  final String packageName;
+  final String appName;
+  final bool isSideloaded;
+  final int riskScore;
+  final List<String> permissions;
+  final bool hasAccessibility;
+
+  const AppAuditItem({
+    required this.packageName,
+    required this.appName,
+    required this.isSideloaded,
+    required this.riskScore,
+    required this.permissions,
+    required this.hasAccessibility,
+  });
+
+  factory AppAuditItem.fromMap(Map<String, dynamic> map) {
+    return AppAuditItem(
+      packageName: map['packageName']?.toString() ?? '',
+      appName: map['appName']?.toString() ?? 'Unknown App',
+      isSideloaded: map['isSideloaded'] as bool? ?? false,
+      riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
+      permissions: (map['permissions'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+      hasAccessibility: map['hasAccessibility'] as bool? ?? false,
+    );
+  }
 }
