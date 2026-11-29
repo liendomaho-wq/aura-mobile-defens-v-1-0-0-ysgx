@@ -36,7 +36,7 @@ class NetworkTrustInspector(private val context: Context) {
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val info = wifiManager.connectionInfo
             if (info != null && info.ssid != null && info.ssid != "<unknown ssid>") {
-                wifiSSID = info.ssid.replace(""", "")
+                wifiSSID = info.ssid.trim('"')
             } else {
                 wifiSSID = "Wi-Fi Activo"
             }
