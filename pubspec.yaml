@@ -1,19 +1,23 @@
-name: aura_mobile_defens_v_1_0_0_ysgx
-description: "AURA MOBILE DEFENS (V-1.0.0"
+name: aura_mobile_defense
+description: "Aura Mo - Android Cybersecurity Defense System (100% Non-Root)"
 publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  sdk: '>=3.0.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
+  cupertino_icons: ^1.0.6
+  google_fonts: ^6.1.0
+  crypto: ^3.0.3
+  provider: ^6.1.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^4.0.0
+  flutter_lints: ^3.0.0
 
 flutter:
   uses-material-design: true
