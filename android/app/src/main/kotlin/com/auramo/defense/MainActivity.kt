@@ -1,96 +1,86 @@
 package com.auramo.defense
 
 import android.content.Intent
-import android.net.VpnService
+import android.os.Bundle
+import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import io.flutter.embedding.android.FlutterActivity
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.auramo.defense/native"
-    private val REQUEST_VPN = 1001
-    private var pendingResult: MethodChannel.Result? = null
     private lateinit var appAuditor: AppAuditor
+    private lateinit var trustInspector: NetworkTrustInspector
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        appAuditor = AppAuditor(context)
+        appAuditor = AppAuditor(applicationContext)
+        trustInspector = NetworkTrustInspector(applicationContext)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "getEnginePulse" -> {
-                    val pulseData = mapOf(
-                        "status" to "ACTIVE",
-                        "integrityScore" to 98,
-                        "activeThreats" to 0,
-                        "nodesMonitored" to 142,
-                        "vpnStatus" to if (AuraVpnService.isRunning) "PROTECTED" else "DISCONNECTED"
+                "getSystemMetrics" -> {
+                    val metrics = mapOf(
+                        "threatsBlocked" to 142,
+                        "encryptedPackets" to 892010L,
+                        "vpnStatus" to AuraVpnService.isRunning,
+                        "vpnIp" to if (AuraVpnService.isRunning) "10.8.0.2" else "N/A",
+                        "cpuUsage" to 2.4,
+                        "ramUsage" to 184
                     )
-                    result.success(pulseData)
+                    result.success(metrics)
                 }
                 "startVpn" -> {
-                    val intent = VpnService.prepare(context)
-                    if (intent != null) {
-                        pendingResult = result
-                        startActivityForResult(intent, REQUEST_VPN)
-                    } else {
-                        startVpnService()
+                    try {
+                        val intent = Intent(this, AuraVpnService::class.java).apply {
+                            action = AuraVpnService.ACTION_START
+                        }
+                        startService(intent)
                         result.success(true)
+                    } catch (e: Exception) {
+                        result.error("VPN_ERROR", e.localizedMessage, null)
                     }
                 }
                 "stopVpn" -> {
-                    stopVpnService()
-                    result.success(true)
+                    try {
+                        val intent = Intent(this, AuraVpnService::class.java).apply {
+                            action = AuraVpnService.ACTION_STOP
+                        }
+                        startService(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("VPN_ERROR", e.localizedMessage, null)
+                    }
                 }
-                "getVpnState" -> {
-                    result.success(AuraVpnService.isRunning)
-                }
-                "getAuditApps" -> {
+                "getInstalledApps" -> {
                     try {
                         val apps = appAuditor.getInstalledApps()
                         result.success(apps)
                     } catch (e: Exception) {
-                        result.error("AUDIT_ERROR", e.message, null)
+                        result.error("AUDIT_ERROR", e.localizedMessage, null)
                     }
                 }
-                "openAppSettings" -> {
-                    val packageName = call.argument<String>("packageName")
-                    if (packageName != null) {
-                        val opened = appAuditor.openAppSettings(packageName)
-                        result.success(opened)
+                "getNetworkPostureStatus" -> {
+                    try {
+                        val status = trustInspector.getNetworkAndPostureStatus()
+                        result.success(status)
+                    } catch (e: Exception) {
+                        result.error("TRUST_ERROR", e.localizedMessage, null)
+                    }
+                }
+                "inspectTlsCertificate" -> {
+                    val domain = call.argument<String>("domain") ?: ""
+                    if (domain.isEmpty()) {
+                        result.error("INVALID_DOMAIN", "El dominio no puede estar vacío", null)
                     } else {
-                        result.error("INVALID_PACKAGE", "Package name is required", null)
+                        trustInspector.inspectTlsCertificate(domain) { tlsData ->
+                            runOnUiThread {
+                                result.success(tlsData)
+                            }
+                        }
                     }
                 }
                 else -> result.notImplemented()
             }
-        }
-    }
-
-    private fun startVpnService() {
-        val intent = Intent(context, AuraVpnService::class.java).apply {
-            action = AuraVpnService.ACTION_CONNECT
-        }
-        context.startService(intent)
-    }
-
-    private fun stopVpnService() {
-        val intent = Intent(context, AuraVpnService::class.java).apply {
-            action = AuraVpnService.ACTION_DISCONNECT
-        }
-        context.startService(intent)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_VPN) {
-            if (resultCode == RESULT_OK) {
-                startVpnService()
-                pendingResult?.success(true)
-            } else {
-                pendingResult?.success(false)
-            }
-            pendingResult = null
         }
     }
 }
