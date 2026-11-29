@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:auramo/services/phishing_analyzer.dart';
+import 'package:aura_mobile_defense/services/phishing_analyzer.dart';
 
 void main() {
-  group('PhishingAnalyzer Tests', () () {
+  group('PhishingAnalyzer Tests', () {
     test('Detects Punycode Homograph attack', () {
       final result = PhishingAnalyzer.analyzeUrl('http://xn--pypal-4ve.com');
       expect(result.isSuspicious, isTrue);
