@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class AuraTheme {
   static const Color amoledBlack = Color(0xFF05070B);
@@ -10,8 +9,34 @@ class AuraTheme {
   static const Color textWhite = Color(0xFFF3F4F6);
   static const Color textMuted = Color(0xFF9CA3AF);
   static const Color alertCritical = Color(0xFFEF4444);
-  static const Color alertWarning = Color(0xFBF59E0B);
+  static const Color alertWarning = Color(0xFFF59E0B);
   static const Color alertSafe = Color(0xFF10B981);
+
+  // Alias de compatibilidad entre Sprints 1-5
+  static const Color backgroundDark = amoledBlack;
+  static const Color background = amoledBlack;
+  static const Color amoledBackground = amoledBlack;
+  static const Color cardBackground = glassSurface;
+  static const Color surfaceGlass = glassSurface;
+  static const Color glassCardBackground = glassSurface;
+  static const Color neonCyan = cyanNeon;
+  static const Color cyanCore = cyanNeon;
+  static const Color neonViolet = purpleNeural;
+  static const Color neonPurple = purpleNeural;
+  static const Color alertRed = alertCritical;
+
+  static const TextStyle titleStyle = TextStyle(
+    color: textWhite,
+    fontWeight: FontWeight.w600,
+    fontSize: 18,
+  );
+
+  static const TextStyle cyberHeaderStyle = TextStyle(
+    color: textWhite,
+    fontWeight: FontWeight.bold,
+    fontSize: 16,
+    letterSpacing: 1.1,
+  );
 
   static ThemeData get darkTheme {
     return ThemeData.dark().copyWith(
@@ -20,13 +45,23 @@ class AuraTheme {
         primary: cyanNeon,
         secondary: purpleNeural,
         surface: glassSurface,
-        background: amoledBlack,
         error: alertCritical,
       ),
-      textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme).copyWith(
-        displayLarge: const TextStyle(color: textWhite, fontWeight: FontWeight.bold, fontSize: 32),
-        titleLarge: const TextStyle(color: textWhite, fontWeight: FontWeight.w600, fontSize: 20),
-        bodyMedium: const TextStyle(color: textMuted, fontSize: 14),
+      textTheme: ThemeData.dark().textTheme.copyWith(
+        displayLarge: const TextStyle(
+          color: textWhite,
+          fontWeight: FontWeight.bold,
+          fontSize: 32,
+        ),
+        titleLarge: const TextStyle(
+          color: textWhite,
+          fontWeight: FontWeight.w600,
+          fontSize: 20,
+        ),
+        bodyMedium: const TextStyle(
+          color: textMuted,
+          fontSize: 14,
+        ),
       ),
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: amoledBlack,
@@ -42,12 +77,14 @@ class AuraTheme {
         color: glassSurface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: glassBorder, width: 1),
-        boxShadow: [
+        boxShadow: const [
           BoxShadow(
-            color: cyanNeon.withOpacity(0.05),
+            color: Color(0x0D00F0FF),
             blurRadius: 12,
             spreadRadius: 2,
           ),
         ],
       );
+
+  static BoxDecoration get glassCardDecoration => glassDecoration;
 }
