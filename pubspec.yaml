@@ -1,7 +1,7 @@
 name: aura_mobile_defense
-description: "AURA Mobile Defense V-1.0.0 - Android Security & Telemetry Engine"
+description: "Aura Mo (AURA Mobile Defense) - Motor Rootless de Ciberdefensa y Telemetría Android"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

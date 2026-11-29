@@ -1,20 +1,27 @@
 package com.auramo.defense
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
 import java.io.InputStream
 import java.security.MessageDigest
 
 class FileAndApkInspector(private val context: Context) {
 
     fun inspectUri(uri: Uri): Map<String, Any?> {
-        val sha256 = calculateSHA256(uri)
+        val meta = readFileMetadata(uri)
+        val hashes = calculateHashes(uri)
         val apkDetails = tryInspectApk(uri)
 
         val result = mutableMapOf<String, Any?>(
             "uri" to uri.toString(),
-            "sha256" to sha256,
+            "fileName" to meta.first,
+            "fileSizeBytes" to meta.second,
+            "sha256" to hashes.first,
+            "md5" to hashes.second,
             "isApk" to (apkDetails != null)
         )
 
@@ -25,23 +32,43 @@ class FileAndApkInspector(private val context: Context) {
         return result
     }
 
-    private fun calculateSHA256(uri: Uri): String {
+    private fun readFileMetadata(uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment ?: "archivo"
+        var size = 0L
+        try {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                    if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                }
+            }
+        } catch (_: Exception) {}
+        return Pair(name, size)
+    }
+
+    private fun calculateHashes(uri: Uri): Pair<String, String> {
         return try {
-            val digest = MessageDigest.getInstance("SHA-256")
+            val sha256 = MessageDigest.getInstance("SHA-256")
+            val md5 = MessageDigest.getInstance("MD5")
             val inputStream: InputStream? = context.contentResolver.openInputStream(uri)
             val buffer = ByteArray(8192)
             var bytesRead: Int
             if (inputStream != null) {
                 while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    digest.update(buffer, 0, bytesRead)
+                    sha256.update(buffer, 0, bytesRead)
+                    md5.update(buffer, 0, bytesRead)
                 }
                 inputStream.close()
-                digest.digest().joinToString("") { "%02x".format(it) }
+                val s = sha256.digest().joinToString("") { "%02x".format(it) }
+                val m = md5.digest().joinToString("") { "%02x".format(it) }
+                Pair(s, m)
             } else {
-                "ERROR_CANNOT_READ"
+                Pair("ERROR_CANNOT_READ", "ERROR_CANNOT_READ")
             }
         } catch (e: Exception) {
-            "ERROR: ${e.message}"
+            Pair("ERROR: ${e.message}", "ERROR")
         }
     }
 
@@ -56,11 +83,32 @@ class FileAndApkInspector(private val context: Context) {
             }
 
             val pm = context.packageManager
-            val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNATURES
+            }
             val info = pm.getPackageArchiveInfo(tempFile.absolutePath, flags)
-            tempFile.delete()
 
             if (info != null) {
+                info.applicationInfo?.sourceDir = tempFile.absolutePath
+                info.applicationInfo?.publicSourceDir = tempFile.absolutePath
+                val appLabel = info.applicationInfo?.loadLabel(pm)?.toString() ?: info.packageName
+                val minSdk = info.applicationInfo?.minSdkVersion ?: 0
+                val targetSdk = info.applicationInfo?.targetSdkVersion ?: 0
+                val isDebuggable = ((info.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+                val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val si = info.signingInfo
+                    (si?.apkContentsSigners ?: si?.signingCertificateHistory)?.firstOrNull()?.toByteArray()
+                } else {
+                    info.signatures?.firstOrNull()?.toByteArray()
+                }
+                val certSha256 = if (certBytes != null) {
+                    MessageDigest.getInstance("SHA-256").digest(certBytes)
+                        .joinToString(":") { "%02X".format(it) }
+                } else null
+
                 val permissions = info.requestedPermissions?.toList() ?: emptyList<String>()
                 val dangerousPerms = permissions.filter {
                     it.contains("INSTALL_PACKAGES") ||
@@ -71,19 +119,36 @@ class FileAndApkInspector(private val context: Context) {
                         it.contains("CAMERA") ||
                         it.contains("RECORD_AUDIO") ||
                         it.contains("ACCESS_FINE_LOCATION") ||
-                        it.contains("WRITE_EXTERNAL_STORAGE")
+                        it.contains("ACCESS_BACKGROUND_LOCATION") ||
+                        it.contains("BIND_ACCESSIBILITY_SERVICE") ||
+                        it.contains("MANAGE_EXTERNAL_STORAGE")
                 }
 
+                var risk = dangerousPerms.size * 12
+                if (isDebuggable) risk += 30
+                if (targetSdk in 1..28) risk += 15
+                if (certSha256 == null) risk += 25
+                risk = risk.coerceAtMost(100)
+
+                tempFile.delete()
                 mapOf(
+                    "appLabel" to appLabel,
                     "packageName" to info.packageName,
                     "versionName" to (info.versionName ?: "Unknown"),
                     "versionCode" to info.versionCode,
+                    "minSdk" to minSdk,
+                    "targetSdk" to targetSdk,
+                    "isDebuggable" to isDebuggable,
+                    "certSha256" to certSha256,
                     "permissionsCount" to permissions.size,
                     "dangerousPermissions" to dangerousPerms,
-                    "signaturesCount" to (info.signatures?.size ?: 0)
+                    "apkRiskScore" to risk
                 )
-            } else null
-        } catch (e: Exception) {
+            } else {
+                tempFile.delete()
+                null
+            }
+        } catch (_: Exception) {
             null
         }
     }

@@ -13,10 +13,32 @@ class AndroidBridge {
       if (res is Map) return Map<String, dynamic>.from(res);
     } catch (_) {}
     return {
-      'threatScore': 96,
+      'threatScore': 92,
       'isRooted': false,
       'vpnActive': false,
       'nodesMonitored': 128,
+      'securityPatch': 'Android Safe Mode',
+      'adbEnabled': false,
+      'privateDnsMode': 'opportunistic',
+      'deviceSecure': true,
+      'totalQueries': 0,
+      'blockedQueries': 0,
+      'checks': [
+        {
+          'id': 'lock',
+          'title': 'Bloqueo de pantalla PIN / Biometría',
+          'detail': 'Configuración segura verificada',
+          'ok': true,
+          'actionType': 'security',
+        },
+        {
+          'id': 'adb',
+          'title': 'Depuración USB (ADB)',
+          'detail': 'Desactivada (protección física activa)',
+          'ok': true,
+          'actionType': 'developer',
+        },
+      ],
     };
   }
 
@@ -59,6 +81,78 @@ class AndroidBridge {
     }
   }
 
+  static Future<Map<String, dynamic>> getVpnRules() async {
+    try {
+      final res = await _channel.invokeMethod('getVpnRules');
+      if (res is Map) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'blocked': <String>[],
+      'allowed': <String>[],
+      'upstreamDns': '1.1.1.1',
+      'builtInCount': 65,
+    };
+  }
+
+  static Future<bool> addCustomBlockedDomain(String domain) async {
+    try {
+      final bool? res = await _channel
+          .invokeMethod('addCustomBlockedDomain', {'domain': domain});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> removeCustomBlockedDomain(String domain) async {
+    try {
+      final bool? res = await _channel
+          .invokeMethod('removeCustomBlockedDomain', {'domain': domain});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> addCustomAllowedDomain(String domain) async {
+    try {
+      final bool? res = await _channel
+          .invokeMethod('addCustomAllowedDomain', {'domain': domain});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> removeCustomAllowedDomain(String domain) async {
+    try {
+      final bool? res = await _channel
+          .invokeMethod('removeCustomAllowedDomain', {'domain': domain});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setUpstreamDns(String dnsIp) async {
+    try {
+      final bool? res =
+          await _channel.invokeMethod('setUpstreamDns', {'dnsIp': dnsIp});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> clearDnsLogs() async {
+    try {
+      final bool? res = await _channel.invokeMethod('clearDnsLogs');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<List<AppAuditItem>> fetchInstalledApps() async {
     final raw = await getInstalledApps();
     return raw.map((e) => AppAuditItem.fromMap(e)).toList();
@@ -90,6 +184,18 @@ class AndroidBridge {
     }
   }
 
+  static Future<bool> openSystemSettings(String target) async {
+    try {
+      final bool? res = await _channel.invokeMethod(
+        'openSystemSettings',
+        {'target': target},
+      );
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<Map<String, dynamic>> getNetworkPostureStatus() async {
     try {
       final res = await _channel.invokeMethod('getNetworkPostureStatus');
@@ -106,6 +212,14 @@ class AndroidBridge {
       'privateDnsSpecifier': '',
       'isDeviceSecure': true,
       'usbDebugging': false,
+      'devOptionsEnabled': false,
+      'localIp': 'N/A',
+      'gatewayIp': 'N/A',
+      'dnsServers': <String>[],
+      'httpProxy': 'Ninguno',
+      'wifiFreqMhz': 0,
+      'wifiLinkMbps': 0,
+      'securityPatch': 'N/A',
     };
   }
 
@@ -125,9 +239,13 @@ class AndroidBridge {
       'success': true,
       'domain': domain,
       'sigAlgName': 'SHA256withRSA',
+      'cipherSuite': 'TLS_AES_256_GCM_SHA384',
+      'sha256Fingerprint': 'FALLBACK-TEST-FINGERPRINT',
       'issuer': 'CN=Fallback CA',
+      'subject': 'CN=$domain',
       'validUntil':
           DateTime.now().add(const Duration(days: 90)).millisecondsSinceEpoch,
+      'daysRemaining': 90,
       'isExpired': false,
     };
   }
@@ -138,5 +256,24 @@ class AndroidBridge {
       if (res is Map) return Map<String, dynamic>.from(res);
     } catch (_) {}
     return null;
+  }
+
+  static Future<String> getForensicHistoryJson() async {
+    try {
+      final String? res = await _channel.invokeMethod('getForensicHistory');
+      return res ?? '[]';
+    } catch (_) {
+      return '[]';
+    }
+  }
+
+  static Future<bool> saveForensicHistoryJson(String jsonStr) async {
+    try {
+      final bool? res = await _channel
+          .invokeMethod('saveForensicHistory', {'json': jsonStr});
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }

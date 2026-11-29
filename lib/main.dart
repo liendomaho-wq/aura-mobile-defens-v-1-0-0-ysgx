@@ -35,25 +35,36 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  int _pulseRefreshTick = 0;
 
-  final List<Widget> _screens = [
-    const PulseHomeScreen(),
-    const NetworkGuardScreen(),
-    const AppAuditScreen(),
-    const ConnectivityScreen(),
-    const FileInspectorScreen(),
-  ];
+  void _switchTab(int index) {
+    setState(() {
+      _currentIndex = index;
+      if (index == 0) {
+        _pulseRefreshTick++;
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _currentIndex,
-        children: _screens,
+        children: [
+          PulseHomeScreen(
+            refreshTick: _pulseRefreshTick,
+            onNavigateTab: _switchTab,
+          ),
+          const NetworkGuardScreen(),
+          const AppAuditScreen(),
+          const ConnectivityScreen(),
+          const FileInspectorScreen(),
+        ],
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
+        onTap: _switchTab,
         backgroundColor: AuraTheme.backgroundDark,
         selectedItemColor: AuraTheme.neonCyan,
         unselectedItemColor: Colors.white38,

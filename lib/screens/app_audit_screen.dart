@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/defense_models.dart';
 import '../services/android_bridge.dart';
 import '../theme/aura_theme.dart';
@@ -16,6 +18,7 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
   bool _isLoading = true;
   List<AppAuditItem> _apps = [];
   AuditFilter _activeFilter = AuditFilter.all;
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -24,28 +27,212 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
   }
 
   Future<void> _loadApps() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     final apps = await AndroidBridge.fetchInstalledApps();
-    if (mounted) {
-      setState(() {
-        _apps = apps;
-        _isLoading = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _apps = apps;
+      _isLoading = false;
+    });
   }
 
   List<AppAuditItem> get _filteredApps {
+    Iterable<AppAuditItem> list = _apps;
     switch (_activeFilter) {
       case AuditFilter.highRisk:
-        return _apps.where((a) => a.riskScore >= 50).toList();
+        list = list.where((a) => a.riskScore >= 50);
+        break;
       case AuditFilter.sideloaded:
-        return _apps.where((a) => a.isSideloaded).toList();
+        list = list.where((a) => a.isSideloaded);
+        break;
       case AuditFilter.accessibility:
-        return _apps.where((a) => a.hasAccessibility).toList();
+        list = list.where((a) => a.hasAccessibility);
+        break;
       case AuditFilter.all:
-      default:
-        return _apps;
+        break;
     }
+    if (_searchQuery.trim().isNotEmpty) {
+      final q = _searchQuery.trim().toLowerCase();
+      list = list.where((a) =>
+          a.appName.toLowerCase().contains(q) ||
+          a.packageName.toLowerCase().contains(q));
+    }
+    return list.toList();
+  }
+
+  void _showAppDetails(AppAuditItem app) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AuraTheme.amoledBlack,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      isScrollControlled: true,
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            app.appName,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 18,
+                            ),
+                          ),
+                          Text(
+                            '${app.packageName} · v${app.versionName}',
+                            style: const TextStyle(
+                              color: AuraTheme.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Chip(
+                      label: Text(
+                        'RIESGO ${app.riskScore}%',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _detailRow('Origen', app.installerName),
+                _detailRow('Target SDK', 'API ${app.targetSdk}'),
+                _detailRow(
+                    'Admin Dispositivo', app.isDeviceAdmin ? 'SÍ' : 'No'),
+                _detailRow(
+                    'Accesibilidad', app.hasAccessibility ? 'ACTIVA' : 'No'),
+                if (app.sha256Signature.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Firma SHA-256:',
+                    style: TextStyle(color: AuraTheme.cyanNeon, fontSize: 12),
+                  ),
+                  SelectableText(
+                    app.sha256Signature,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11),
+                  ),
+                ],
+                if (app.riskReasons.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Motivos de Riesgo:',
+                    style: TextStyle(
+                      color: Colors.orangeAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  ...app.riskReasons.map(
+                    (r) => Text(
+                      '• $r',
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  'Permisos Sensibles (${app.permissions.length}):',
+                  style: const TextStyle(
+                    color: AuraTheme.cyanNeon,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: app.permissions.isEmpty
+                      ? [
+                          const Text(
+                            'Ningún permiso sensible declarado',
+                            style: TextStyle(color: Colors.white54, fontSize: 12),
+                          )
+                        ]
+                      : app.permissions
+                          .map(
+                            (p) => _buildTag(
+                              p.replaceAll('android.permission.', ''),
+                              Colors.white70,
+                            ),
+                          )
+                          .toList(),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.content_copy, size: 16),
+                        label: const Text('Copiar JSON'),
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: jsonEncode(app.toJson())),
+                          );
+                          if (mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Ficha de app copiada en JSON'),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AuraTheme.cyanCore,
+                          foregroundColor: Colors.black,
+                        ),
+                        icon: const Icon(Icons.settings, size: 16),
+                        label: const Text('Ajustes'),
+                        onPressed: () =>
+                            AndroidBridge.openAppSettings(app.packageName),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _detailRow(String label, String val) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label,
+              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          Text(val, style: const TextStyle(color: Colors.white, fontSize: 12)),
+        ],
+      ),
+    );
   }
 
   @override
@@ -59,17 +246,40 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _buildHeader(),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              TextField(
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  hintText: 'Buscar app o paquete...',
+                  hintStyle: const TextStyle(color: Colors.white38),
+                  prefixIcon:
+                      const Icon(Icons.search, color: AuraTheme.cyanCore),
+                  filled: true,
+                  fillColor: AuraTheme.surfaceGlass,
+                  isDense: true,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               _buildFilterChips(),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               Expanded(
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator(color: AuraTheme.cyanCore))
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          color: AuraTheme.cyanCore,
+                        ),
+                      )
                     : _filteredApps.isEmpty
                         ? _buildEmptyState()
                         : ListView.separated(
                             itemCount: _filteredApps.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 12),
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 12),
                             itemBuilder: (context, index) {
                               return _buildAppTile(_filteredApps[index]);
                             },
@@ -91,7 +301,7 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
       decoration: BoxDecoration(
         color: AuraTheme.surfaceGlass,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AuraTheme.cyanCore.withOpacity(0.2)),
+        border: Border.all(color: AuraTheme.cyanCore.withAlpha(51)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,11 +319,20 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              _buildMetricBadge('ANALYZED', '${_apps.length}', AuraTheme.cyanCore),
+              _buildMetricBadge(
+                  'ANALYZED', '${_apps.length}', AuraTheme.cyanCore),
               const SizedBox(width: 12),
-              _buildMetricBadge('HIGH RISK', '$totalHighRisk', totalHighRisk > 0 ? AuraTheme.neonViolet : Colors.greenAccent),
+              _buildMetricBadge(
+                'HIGH RISK',
+                '$totalHighRisk',
+                totalHighRisk > 0 ? AuraTheme.neonViolet : Colors.greenAccent,
+              ),
               const SizedBox(width: 12),
-              _buildMetricBadge('SIDELOADED', '$totalSideloaded', totalSideloaded > 0 ? Colors.orangeAccent : AuraTheme.cyanCore),
+              _buildMetricBadge(
+                'SIDELOADED',
+                '$totalSideloaded',
+                totalSideloaded > 0 ? Colors.orangeAccent : AuraTheme.cyanCore,
+              ),
             ],
           ),
         ],
@@ -126,15 +345,29 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
+          color: color.withAlpha(25),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withOpacity(0.3)),
+          border: Border.all(color: color.withAlpha(76)),
         ),
         child: Column(
           children: [
-            Text(value, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              value,
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(color: Colors.white70, fontSize: 9, letterSpacing: 0.5)),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 9,
+                letterSpacing: 0.5,
+              ),
+            ),
           ],
         ),
       ),
@@ -161,7 +394,14 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
   Widget _buildChip(String label, AuditFilter filter) {
     final isSelected = _activeFilter == filter;
     return ChoiceChip(
-      label: Text(label, style: TextStyle(color: isSelected ? AuraTheme.background : Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: isSelected ? AuraTheme.background : Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
       selected: isSelected,
       selectedColor: AuraTheme.cyanCore,
       backgroundColor: AuraTheme.surfaceGlass,
@@ -176,61 +416,112 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
             ? Colors.orangeAccent
             : AuraTheme.cyanCore;
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AuraTheme.surfaceGlass,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: riskColor.withOpacity(0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(app.appName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-                    Text(app.packageName, style: const TextStyle(color: Colors.white54, fontSize: 11)),
-                  ],
+    return InkWell(
+      onTap: () => _showAppDetails(app),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AuraTheme.surfaceGlass,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: riskColor.withAlpha(76)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.appName,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                      Text(
+                        '${app.packageName} · ${app.installerName}',
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: riskColor.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: riskColor),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: riskColor.withAlpha(38),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: riskColor),
+                  ),
+                  child: Text(
+                    'RISK ${app.riskScore}%',
+                    style: TextStyle(
+                      color: riskColor,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11,
+                    ),
+                  ),
                 ),
-                child: Text('RISK ${app.riskScore}%', style: TextStyle(color: riskColor, fontWeight: FontWeight.bold, fontSize: 11)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
-            children: [
-              if (app.isSideloaded) _buildTag('SIDELOADED', Colors.orangeAccent),
-              if (app.hasAccessibility) _buildTag('ACCESSIBILITY ACTIVE', AuraTheme.neonViolet),
-              ...app.permissions.map((p) => _buildTag(p.replaceAll('android.permission.', ''), Colors.white60)),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                backgroundColor: AuraTheme.cyanCore.withOpacity(0.1),
-              ),
-              onPressed: () => AndroidBridge.openAppSettings(app.packageName),
-              child: const Text('OPEN IN SETTINGS', style: TextStyle(color: AuraTheme.cyanCore, fontSize: 11, fontWeight: FontWeight.bold)),
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (app.isSideloaded)
+                  _buildTag('SIDELOADED', Colors.orangeAccent),
+                if (app.hasAccessibility)
+                  _buildTag('ACCESSIBILITY ACTIVE', AuraTheme.neonViolet),
+                if (app.isDeviceAdmin)
+                  _buildTag('DEVICE ADMIN', Colors.redAccent),
+                if (app.targetSdk < 29)
+                  _buildTag('SDK API ${app.targetSdk}', Colors.amberAccent),
+                ...app.permissions.take(6).map(
+                      (p) => _buildTag(
+                        p.replaceAll('android.permission.', ''),
+                        Colors.white60,
+                      ),
+                    ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Toca para ver firma SHA-256 y detalles',
+                  style: TextStyle(color: Colors.white38, fontSize: 10),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    backgroundColor: AuraTheme.cyanCore.withAlpha(25),
+                  ),
+                  onPressed: () =>
+                      AndroidBridge.openAppSettings(app.packageName),
+                  child: const Text(
+                    'OPEN IN SETTINGS',
+                    style: TextStyle(
+                      color: AuraTheme.cyanCore,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -239,11 +530,18 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: color.withAlpha(25),
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: color.withOpacity(0.3)),
+        border: Border.all(color: color.withAlpha(76)),
       ),
-      child: Text(text, style: TextStyle(color: color, fontSize: 9, fontWeight: FontWeight.w600)),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 
@@ -251,7 +549,11 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
     return Center(
       child: Text(
         'NO APPS FOUND MATCHING FILTER',
-        style: TextStyle(color: Colors.white.withOpacity(0.4), letterSpacing: 1.0, fontSize: 12),
+        style: TextStyle(
+          color: Colors.white.withAlpha(102),
+          letterSpacing: 1.0,
+          fontSize: 12,
+        ),
       ),
     );
   }

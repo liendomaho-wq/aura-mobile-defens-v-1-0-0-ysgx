@@ -14,7 +14,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
   bool _loading = true;
   Map<String, dynamic> _networkPosture = {};
   final TextEditingController _domainController =
-      TextEditingController(text: 'auradefense.io');
+      TextEditingController(text: 'google.com');
   bool _inspectingTls = false;
   Map<String, dynamic>? _tlsResult;
 
@@ -41,14 +41,15 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     });
   }
 
-  Future<void> _runTlsCheck() async {
-    if (_domainController.text.trim().isEmpty) return;
+  Future<void> _runTlsCheck([String? customDomain]) async {
+    final target = (customDomain ?? _domainController.text).trim();
+    if (target.isEmpty) return;
+    if (customDomain != null) _domainController.text = customDomain;
     setState(() {
       _inspectingTls = true;
       _tlsResult = null;
     });
-    final res = await AndroidBridge.inspectTlsCertificate(
-        _domainController.text.trim());
+    final res = await AndroidBridge.inspectTlsCertificate(target);
     if (!mounted) return;
     setState(() {
       _tlsResult = res;
@@ -99,7 +100,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 const NeuralTelemetryWave(
-                  height: 90,
+                  height: 85,
                   label: 'WIFI & TLS INSPECTION ENGINE',
                 ),
                 const SizedBox(height: 16),
@@ -118,6 +119,15 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     final ssid = _networkPosture['wifiSSID']?.toString() ?? 'N/A';
     final sec = _networkPosture['wifiSecurity']?.toString() ?? 'N/A';
     final captive = _networkPosture['isCaptivePortal'] == true;
+    final localIp = _networkPosture['localIp']?.toString() ?? 'N/A';
+    final gatewayIp = _networkPosture['gatewayIp']?.toString() ?? 'N/A';
+    final dnsList = (_networkPosture['dnsServers'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .join(', ');
+    final proxy = _networkPosture['httpProxy']?.toString() ?? 'Ninguno';
+    final freq = (_networkPosture['wifiFreqMhz'] as num?)?.toInt() ?? 0;
+    final speed = (_networkPosture['wifiLinkMbps'] as num?)?.toInt() ?? 0;
+    final hasProxy = proxy != 'Ninguno' && proxy.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -133,7 +143,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'INSPECTOR DE RED WI-FI',
+                'INSPECTOR DE RED WI-FI / GATEWAY',
                 style: TextStyle(
                   color: AuraTheme.neonCyan,
                   fontWeight: FontWeight.bold,
@@ -149,7 +159,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  captive ? 'PORTAL CAUTIVO DETECTADO' : 'RED SEGURA',
+                  captive ? 'PORTAL CAUTIVO' : 'RED VERIFICADA',
                   style: TextStyle(
                     color: captive ? Colors.redAccent : AuraTheme.neonCyan,
                     fontSize: 10,
@@ -164,8 +174,24 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
             'Modo Conexión',
             isWifi ? 'Wi-Fi Activo' : 'Red Celular / Ninguna',
           ),
-          _buildInfoRow('SSID / Identificador', ssid),
+          _buildInfoRow('SSID / Red', ssid),
           _buildInfoRow('Protocolo Cifrado', sec),
+          if (freq > 0)
+            _buildInfoRow(
+              'Banda / Enlace',
+              '${freq > 4900 ? "5 GHz" : "2.4 GHz"} ($speed Mbps)',
+            ),
+          _buildInfoRow('IP Local', localIp),
+          _buildInfoRow('Gateway (Router)', gatewayIp),
+          _buildInfoRow(
+            'Servidores DNS',
+            dnsList.isEmpty ? 'Automático' : dnsList,
+          ),
+          _buildInfoRow(
+            'Proxy HTTP',
+            hasProxy ? 'ALERTA: $proxy' : 'Ninguno (Directo)',
+            alert: hasProxy,
+          ),
         ],
       ),
     );
@@ -176,6 +202,8 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     final dnsSpec = _networkPosture['privateDnsSpecifier']?.toString() ?? '';
     final secureDev = _networkPosture['isDeviceSecure'] == true;
     final usbDebug = _networkPosture['usbDebugging'] == true;
+    final devOpts = _networkPosture['devOptionsEnabled'] == true;
+    final patch = _networkPosture['securityPatch']?.toString() ?? 'N/A';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -196,11 +224,13 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          _buildInfoRow('Parche Seguridad', patch),
           _buildInfoRow(
             'DNS Privado (DoT)',
             dnsMode == 'off'
                 ? 'Inactivo / No configurado'
                 : 'Activo ($dnsMode $dnsSpec)',
+            alert: dnsMode == 'off',
           ),
           _buildInfoRow(
             'Bloqueo Pantalla / PIN',
@@ -213,6 +243,42 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
             'Depuración USB (ADB)',
             usbDebug ? 'ALERTA: ADB Habilitado' : 'Deshabilitado (Seguro)',
             alert: usbDebug,
+          ),
+          _buildInfoRow(
+            'Modo Desarrollador',
+            devOpts ? 'Habilitado' : 'Deshabilitado',
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.wifi, size: 15),
+                label: const Text('Ajustes Wi-Fi', style: TextStyle(fontSize: 11)),
+                onPressed: () => AndroidBridge.openSystemSettings('wifi'),
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.dns, size: 15),
+                label: const Text('Red / DNS Privado',
+                    style: TextStyle(fontSize: 11)),
+                onPressed: () => AndroidBridge.openSystemSettings('network'),
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.lock_outline, size: 15),
+                label: const Text('Seguridad / PIN',
+                    style: TextStyle(fontSize: 11)),
+                onPressed: () => AndroidBridge.openSystemSettings('security'),
+              ),
+              if (usbDebug)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.usb_off, size: 15),
+                  label: const Text('Desactivar ADB',
+                      style: TextStyle(fontSize: 11)),
+                  onPressed: () =>
+                      AndroidBridge.openSystemSettings('developer'),
+                ),
+            ],
           ),
         ],
       ),
@@ -238,7 +304,19 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
               fontSize: 13,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            children: ['google.com', 'github.com', 'cloudflare.com']
+                .map(
+                  (d) => ActionChip(
+                    label: Text(d, style: const TextStyle(fontSize: 11)),
+                    onPressed: _inspectingTls ? null : () => _runTlsCheck(d),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -267,7 +345,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
               ),
               const SizedBox(width: 8),
               ElevatedButton(
-                onPressed: _inspectingTls ? null : _runTlsCheck,
+                onPressed: _inspectingTls ? null : () => _runTlsCheck(),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AuraTheme.neonCyan,
                   foregroundColor: Colors.black,
@@ -297,15 +375,19 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
             if (_tlsResult!['success'] == true) ...[
               _buildInfoRow(
                   'Dominio', _tlsResult!['domain']?.toString() ?? ''),
+              _buildInfoRow('Cipher Suite',
+                  _tlsResult!['cipherSuite']?.toString() ?? 'N/A'),
               _buildInfoRow(
                   'Algoritmo', _tlsResult!['sigAlgName']?.toString() ?? ''),
               _buildInfoRow(
                   'Emisor CA', _tlsResult!['issuer']?.toString() ?? ''),
               _buildInfoRow(
                 'Vigente hasta',
-                DateTime.fromMillisecondsSinceEpoch(
-                  (_tlsResult!['validUntil'] as num?)?.toInt() ?? 0,
-                ).toIso8601String(),
+                '${DateTime.fromMillisecondsSinceEpoch((_tlsResult!['validUntil'] as num?)?.toInt() ?? 0).toIso8601String().split("T").first} (${_tlsResult!['daysRemaining'] ?? 0} días)',
+              ),
+              _buildInfoRow(
+                'Huella SHA-256',
+                _tlsResult!['sha256Fingerprint']?.toString() ?? '',
               ),
               _buildInfoRow(
                 'Expirado',

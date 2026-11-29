@@ -12,7 +12,6 @@ void main() {
     expect(find.text('Pulso de Ciberdefensa'), findsOneWidget);
     expect(find.byType(NeuralTelemetryWave), findsOneWidget);
 
-    // Verify bottom navigation items
     expect(find.byIcon(Icons.show_chart), findsOneWidget);
     expect(find.byIcon(Icons.alt_route), findsOneWidget);
     expect(find.byIcon(Icons.apps), findsOneWidget);

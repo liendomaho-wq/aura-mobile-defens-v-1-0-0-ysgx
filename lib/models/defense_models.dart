@@ -1,11 +1,44 @@
 enum DefenseStatus { optimal, warning, critical }
 
+class PostureCheckItem {
+  final String id;
+  final String title;
+  final String detail;
+  final bool ok;
+  final String actionType;
+
+  const PostureCheckItem({
+    required this.id,
+    required this.title,
+    required this.detail,
+    required this.ok,
+    this.actionType = 'none',
+  });
+
+  factory PostureCheckItem.fromMap(Map<dynamic, dynamic> map) {
+    return PostureCheckItem(
+      id: map['id']?.toString() ?? '',
+      title: map['title']?.toString() ?? '',
+      detail: map['detail']?.toString() ?? '',
+      ok: map['ok'] == true,
+      actionType: map['actionType']?.toString() ?? 'none',
+    );
+  }
+}
+
 class SecurityPosture {
   final int score;
   final DefenseStatus status;
   final int activeThreats;
   final bool vpnProtected;
   final bool systemIntegrity;
+  final String securityPatch;
+  final bool adbEnabled;
+  final String privateDnsMode;
+  final bool deviceSecure;
+  final int totalQueries;
+  final int blockedQueries;
+  final List<PostureCheckItem> checks;
 
   const SecurityPosture({
     required this.score,
@@ -13,15 +46,60 @@ class SecurityPosture {
     required this.activeThreats,
     required this.vpnProtected,
     required this.systemIntegrity,
+    this.securityPatch = 'N/A',
+    this.adbEnabled = false,
+    this.privateDnsMode = 'off',
+    this.deviceSecure = true,
+    this.totalQueries = 0,
+    this.blockedQueries = 0,
+    this.checks = const [],
   });
 
   factory SecurityPosture.initial() {
     return const SecurityPosture(
-      score: 96,
+      score: 92,
       status: DefenseStatus.optimal,
       activeThreats: 0,
       vpnProtected: false,
       systemIntegrity: true,
+      checks: [
+        PostureCheckItem(
+          id: 'integrity',
+          title: 'Ejecución Rootless Oficial',
+          detail: 'Sin privilegios root ni alteración del sistema',
+          ok: true,
+        ),
+      ],
+    );
+  }
+
+  factory SecurityPosture.fromTelemetry(Map<String, dynamic> data) {
+    final rooted = data['isRooted'] == true;
+    final score = (data['threatScore'] as num?)?.toInt() ?? 90;
+    final rawChecks = (data['checks'] as List<dynamic>?) ?? const [];
+    final checks = rawChecks
+        .whereType<Map>()
+        .map((m) => PostureCheckItem.fromMap(m))
+        .toList();
+    final failedChecks = checks.where((c) => !c.ok).length;
+    final threats = rooted ? failedChecks + 1 : failedChecks;
+    final status = (rooted || score < 60)
+        ? DefenseStatus.critical
+        : (score < 85 ? DefenseStatus.warning : DefenseStatus.optimal);
+
+    return SecurityPosture(
+      score: score.clamp(0, 100),
+      status: status,
+      activeThreats: threats,
+      vpnProtected: data['vpnActive'] == true,
+      systemIntegrity: !rooted,
+      securityPatch: data['securityPatch']?.toString() ?? 'N/A',
+      adbEnabled: data['adbEnabled'] == true,
+      privateDnsMode: data['privateDnsMode']?.toString() ?? 'off',
+      deviceSecure: data['deviceSecure'] != false,
+      totalQueries: (data['totalQueries'] as num?)?.toInt() ?? 0,
+      blockedQueries: (data['blockedQueries'] as num?)?.toInt() ?? 0,
+      checks: checks,
     );
   }
 }
@@ -76,36 +154,93 @@ class DnsLogItem {
     required this.timestamp,
     required this.category,
   });
+
+  factory DnsLogItem.fromMap(Map<dynamic, dynamic> map) {
+    final tsMs = (map['timestamp'] as num?)?.toInt();
+    return DnsLogItem(
+      id: map['id']?.toString() ??
+          '${map['domain'] ?? ''}_${tsMs ?? DateTime.now().millisecondsSinceEpoch}',
+      domain: map['domain']?.toString() ?? 'unknown',
+      isBlocked: map['blocked'] == true || map['isBlocked'] == true,
+      timestamp: tsMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(tsMs)
+          : DateTime.now(),
+      category: map['category']?.toString() ?? 'DNS',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'domain': domain,
+        'blocked': isBlocked,
+        'category': category,
+        'timestamp': timestamp.toIso8601String(),
+      };
 }
 
 class AppAuditItem {
   final String packageName;
   final String appName;
+  final String versionName;
+  final int targetSdk;
+  final String installerName;
+  final String sha256Signature;
   final bool isSideloaded;
   final int riskScore;
   final List<String> permissions;
+  final List<String> riskReasons;
   final bool hasAccessibility;
+  final bool isDeviceAdmin;
 
   const AppAuditItem({
     required this.packageName,
     required this.appName,
+    this.versionName = '1.0',
+    this.targetSdk = 33,
+    this.installerName = 'Desconocido',
+    this.sha256Signature = '',
     required this.isSideloaded,
     required this.riskScore,
     required this.permissions,
+    this.riskReasons = const [],
     required this.hasAccessibility,
+    this.isDeviceAdmin = false,
   });
 
   factory AppAuditItem.fromMap(Map<String, dynamic> map) {
     return AppAuditItem(
       packageName: map['packageName']?.toString() ?? '',
       appName: map['appName']?.toString() ?? 'Unknown App',
+      versionName: map['versionName']?.toString() ?? '1.0',
+      targetSdk: (map['targetSdk'] as num?)?.toInt() ?? 33,
+      installerName: map['installerName']?.toString() ?? 'Desconocido',
+      sha256Signature: map['sha256Signature']?.toString() ?? '',
       isSideloaded: map['isSideloaded'] as bool? ?? false,
       riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
       permissions: (map['permissions'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           [],
+      riskReasons: (map['riskReasons'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
       hasAccessibility: map['hasAccessibility'] as bool? ?? false,
+      isDeviceAdmin: map['isDeviceAdmin'] as bool? ?? false,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'appName': appName,
+        'packageName': packageName,
+        'versionName': versionName,
+        'targetSdk': targetSdk,
+        'installerName': installerName,
+        'sha256Signature': sha256Signature,
+        'isSideloaded': isSideloaded,
+        'hasAccessibility': hasAccessibility,
+        'isDeviceAdmin': isDeviceAdmin,
+        'riskScore': riskScore,
+        'riskReasons': riskReasons,
+        'permissions': permissions,
+      };
 }

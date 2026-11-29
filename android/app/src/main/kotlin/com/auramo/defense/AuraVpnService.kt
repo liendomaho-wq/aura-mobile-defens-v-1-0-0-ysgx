@@ -1,5 +1,6 @@
 package com.auramo.defense
 
+import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
@@ -9,15 +10,23 @@ import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.Executors
 
 class AuraVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     @Volatile
     private var isRunning = false
-    private val executorService = Executors.newSingleThreadExecutor()
+    private val readExecutor = Executors.newSingleThreadExecutor()
+    private val dnsExecutor = Executors.newFixedThreadPool(4)
+    private val writeLock = Any()
 
     companion object {
+        private const val PREFS_NAME = "aura_mo_prefs"
+        private const val KEY_BLOCKED = "custom_blocked_domains"
+        private const val KEY_ALLOWED = "custom_allowed_domains"
+        private const val KEY_UPSTREAM = "upstream_dns"
+
         @Volatile
         var isRunningActive = false
         var instance: AuraVpnService? = null
@@ -25,18 +34,167 @@ class AuraVpnService : VpnService() {
         var blockedDomainsCount = 0L
         @Volatile
         var totalQueriesCount = 0L
+        @Volatile
+        var upstreamDnsIp = "1.1.1.1"
 
-        val blockList = setOf(
+        val customBlocked = linkedSetOf<String>()
+        val customAllowed = linkedSetOf<String>()
+        val recentLogs = ConcurrentLinkedDeque<Map<String, Any>>()
+
+        val builtInBlockList = setOf(
             "tracking.example.com",
             "ads.malware-domain.org",
             "telemetry.badapp.io",
-            "phishing.test.net"
+            "phishing.test.net",
+            "doubleclick.net",
+            "adservice.google.com",
+            "pagead2.googlesyndication.com",
+            "googlesyndication.com",
+            "google-analytics.com",
+            "app-measurement.com",
+            "mixpanel.com",
+            "api.mixpanel.com",
+            "amplitude.com",
+            "api.amplitude.com",
+            "appsflyer.com",
+            "launches.appsflyer.com",
+            "adjust.com",
+            "app.adjust.com",
+            "branch.io",
+            "api.branch.io",
+            "onesignal.com",
+            "bugsnag.com",
+            "sentry.io",
+            "pixel.facebook.com",
+            "an.facebook.com",
+            "ads.tiktok.com",
+            "analytics.tiktok.com",
+            "log.tiktokv.com",
+            "ads.twitter.com",
+            "analytics.twitter.com",
+            "ads.yahoo.com",
+            "metrics.icloud.com",
+            "telemetry.xiaomi.com",
+            "tracking.miui.com",
+            "data.mistat.xiaomi.com",
+            "sdkconfig.ad.xiaomi.com",
+            "ad.doubleclick.net",
+            "stats.g.doubleclick.net",
+            "pubads.g.doubleclick.net",
+            "securepubads.g.doubleclick.net",
+            "ads.pubmatic.com",
+            "openx.net",
+            "rubiconproject.com",
+            "criteo.com",
+            "taboola.com",
+            "outbrain.com",
+            "scorecardresearch.com",
+            "quantserve.com",
+            "moatads.com",
+            "chartboost.com",
+            "unityads.unity3d.com",
+            "vungle.com",
+            "applovin.com",
+            "inmobi.com",
+            "mopub.com",
+            "flurry.com",
+            "crashlytics.com",
+            "coinhive.com",
+            "coin-hive.com",
+            "cryptoloot.pro",
+            "authedmine.com"
         )
+
+        fun loadPrefs(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(this) {
+                customBlocked.clear()
+                customBlocked.addAll(prefs.getStringSet(KEY_BLOCKED, emptySet()) ?: emptySet())
+                customAllowed.clear()
+                customAllowed.addAll(prefs.getStringSet(KEY_ALLOWED, emptySet()) ?: emptySet())
+                upstreamDnsIp = prefs.getString(KEY_UPSTREAM, "1.1.1.1") ?: "1.1.1.1"
+            }
+        }
+
+        fun saveCustomRule(context: Context, domain: String, isBlock: Boolean, add: Boolean) {
+            val clean = domain.trim().lowercase()
+            if (clean.isEmpty()) return
+            loadPrefs(context)
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(this) {
+                if (isBlock) {
+                    if (add) {
+                        customBlocked.add(clean)
+                        customAllowed.remove(clean)
+                    } else {
+                        customBlocked.remove(clean)
+                    }
+                } else {
+                    if (add) {
+                        customAllowed.add(clean)
+                        customBlocked.remove(clean)
+                    } else {
+                        customAllowed.remove(clean)
+                    }
+                }
+                prefs.edit()
+                    .putStringSet(KEY_BLOCKED, customBlocked.toSet())
+                    .putStringSet(KEY_ALLOWED, customAllowed.toSet())
+                    .apply()
+            }
+        }
+
+        fun setUpstream(context: Context, ip: String) {
+            val allowedIps = setOf("1.1.1.1", "1.1.1.2", "9.9.9.9")
+            val chosen = if (allowedIps.contains(ip)) ip else "1.1.1.1"
+            upstreamDnsIp = chosen
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_UPSTREAM, chosen)
+                .apply()
+        }
+
+        fun getRulesSnapshot(context: Context): Map<String, Any> {
+            loadPrefs(context)
+            synchronized(this) {
+                return mapOf(
+                    "blocked" to customBlocked.toList(),
+                    "allowed" to customAllowed.toList(),
+                    "upstreamDns" to upstreamDnsIp,
+                    "builtInCount" to builtInBlockList.size
+                )
+            }
+        }
+
+        fun getRecentLogsList(): List<Map<String, Any>> {
+            return recentLogs.toList()
+        }
+
+        fun clearLogs() {
+            recentLogs.clear()
+        }
+
+        private fun recordLog(domain: String, blocked: Boolean, category: String) {
+            val now = System.currentTimeMillis()
+            recentLogs.addFirst(
+                mapOf(
+                    "id" to "${domain}_$now",
+                    "domain" to domain,
+                    "blocked" to blocked,
+                    "category" to category,
+                    "timestamp" to now
+                )
+            )
+            while (recentLogs.size > 40) {
+                recentLogs.pollLast()
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        loadPrefs(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -44,6 +202,7 @@ class AuraVpnService : VpnService() {
             stopVpn()
             return START_NOT_STICKY
         }
+        loadPrefs(this)
         startVpn()
         return START_STICKY
     }
@@ -69,7 +228,7 @@ class AuraVpnService : VpnService() {
 
             vpnInterface = builder.establish()
             vpnInterface?.let { pfd ->
-                executorService.submit { processPackets(pfd) }
+                readExecutor.submit { processPackets(pfd) }
             } ?: run {
                 stopVpn()
             }
@@ -83,12 +242,10 @@ class AuraVpnService : VpnService() {
         val inputStream = FileInputStream(pfd.fileDescriptor)
         val outputStream = FileOutputStream(pfd.fileDescriptor)
         val packet = ByteArray(32767)
-        val upstreamDns = InetAddress.getByName("1.1.1.1")
 
         while (isRunning) {
             try {
                 val length = inputStream.read(packet)
-                if (length <= 0) continue
                 if (length < 28) continue
 
                 val version = (packet[0].toInt() ushr 4) and 0x0F
@@ -107,28 +264,78 @@ class AuraVpnService : VpnService() {
                 val dnsLength = length - dnsOffset
                 if (dnsLength <= 12) continue
 
-                val domain = parseDnsDomain(packet, dnsOffset, dnsLength)
-                totalQueriesCount++
-
-                val blocked = domain != null && (
-                    blockList.any { domain == it || domain.endsWith(".$it") } ||
-                        domain.contains("phishing") ||
-                        domain.contains("malware")
-                )
-
-                val dnsReply: ByteArray? = if (blocked) {
-                    blockedDomainsCount++
-                    buildNxDomainReply(packet, dnsOffset, dnsLength)
-                } else {
-                    forwardDnsQuery(packet, dnsOffset, dnsLength, upstreamDns)
-                }
-
-                if (dnsReply != null) {
-                    val ipUdpReply = wrapIpv4UdpReply(packet, ihl, dnsReply)
-                    outputStream.write(ipUdpReply)
+                val copyReq = packet.copyOf(length)
+                dnsExecutor.submit {
+                    handleDnsPacket(copyReq, ihl, dnsOffset, dnsLength, outputStream)
                 }
             } catch (e: Exception) {
                 if (!isRunning) break
+            }
+        }
+    }
+
+    private fun handleDnsPacket(
+        req: ByteArray,
+        ihl: Int,
+        dnsOffset: Int,
+        dnsLength: Int,
+        outputStream: FileOutputStream
+    ) {
+        val domain = parseDnsDomain(req, dnsOffset, dnsLength)
+        totalQueriesCount++
+
+        var blocked = false
+        var category = "Permitido"
+
+        if (domain != null) {
+            val isAllowed = synchronized(Companion) {
+                customAllowed.any { domain == it || domain.endsWith(".$it") }
+            }
+            if (isAllowed) {
+                blocked = false
+                category = "Lista Blanca"
+            } else {
+                val isCustomBlocked = synchronized(Companion) {
+                    customBlocked.any { domain == it || domain.endsWith(".$it") }
+                }
+                when {
+                    isCustomBlocked -> {
+                        blocked = true
+                        category = "Regla Personalizada"
+                    }
+                    builtInBlockList.any { domain == it || domain.endsWith(".$it") } -> {
+                        blocked = true
+                        category = "Rastreador / Ads"
+                    }
+                    domain.contains("phishing") || domain.contains("malware") ||
+                        domain.contains("spyware") || domain.contains("cryptoloot") -> {
+                        blocked = true
+                        category = "Amenaza Heurística"
+                    }
+                    domain.endsWith(".gq") || domain.endsWith(".tk") ||
+                        domain.endsWith(".cf") || domain.endsWith(".ml") -> {
+                        blocked = true
+                        category = "TLD Alto Riesgo"
+                    }
+                }
+            }
+            recordLog(domain, blocked, category)
+        }
+
+        val dnsReply: ByteArray? = if (blocked) {
+            blockedDomainsCount++
+            buildNxDomainReply(req, dnsOffset, dnsLength)
+        } else {
+            val upstream = InetAddress.getByName(upstreamDnsIp)
+            forwardDnsQuery(req, dnsOffset, dnsLength, upstream)
+        }
+
+        if (dnsReply != null && isRunning) {
+            val ipUdpReply = wrapIpv4UdpReply(req, ihl, dnsReply)
+            synchronized(writeLock) {
+                try {
+                    outputStream.write(ipUdpReply)
+                } catch (_: Exception) {}
             }
         }
     }
@@ -167,8 +374,9 @@ class AuraVpnService : VpnService() {
         dnsLen: Int,
         upstream: InetAddress
     ): ByteArray? {
+        var socket: DatagramSocket? = null
         return try {
-            val socket = DatagramSocket()
+            socket = DatagramSocket()
             protect(socket)
             socket.soTimeout = 2500
             val outPacket = DatagramPacket(req, dnsStart, dnsLen, upstream, 53)
@@ -176,10 +384,13 @@ class AuraVpnService : VpnService() {
             val recvBuf = ByteArray(4096)
             val inPacket = DatagramPacket(recvBuf, recvBuf.size)
             socket.receive(inPacket)
-            socket.close()
             recvBuf.copyOf(inPacket.length)
         } catch (_: Exception) {
             null
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {}
         }
     }
 
@@ -200,7 +411,6 @@ class AuraVpnService : VpnService() {
         out[8] = 64
         out[9] = 17
 
-        // Swap source and destination IPs
         System.arraycopy(req, 16, out, 12, 4)
         System.arraycopy(req, 12, out, 16, 4)
 
@@ -215,7 +425,6 @@ class AuraVpnService : VpnService() {
         out[10] = ((checksum ushr 8) and 0xFF).toByte()
         out[11] = (checksum and 0xFF).toByte()
 
-        // Swap source and destination UDP ports
         out[20] = req[reqIhl + 2]
         out[21] = req[reqIhl + 3]
         out[22] = req[reqIhl]
