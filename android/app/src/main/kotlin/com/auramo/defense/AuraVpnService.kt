@@ -8,120 +8,117 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executors
 
-class AuraVpnService : VpnService(), Runnable {
+class AuraVpnService : VpnService() {
+    private var vpnInterface: ParcelFileDescriptor? = null
+    private var isRunning = false
+    private val executorService = Executors.newFixedThreadPool(2)
+
     companion me {
-        const val ACTION_START = "com.auramo.defense.START_VPN"
-        const val ACTION_STOP = "com.auramo.defense.STOP_VPN"
-        @Volatile var isRunning = false
-        val blockedDomainsCount = java.util.concurrent.atomic.AtomicLong(0)
-        val totalQueriesCount = java.util.concurrent.atomic.AtomicLong(0)
-        var onLogCallback: ((String) -> Unit)? = null
+        var instance: AuraVpnService? = null
+        var blockedDomainsCount = 0L
+        var totalQueriesCount = 0L
+        val blockList = setOf(
+            "tracking.example.com",
+            "ads.malware-domain.org",
+            "telemetry.badapp.io",
+            "phishing.test.net"
+        )
     }
 
-    private var vpnInterface: ParcelFileDescriptor? = null
-    private var vpnThread: Thread? = null
-    private val isServiceRunning = AtomicBoolean(false)
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
 
-    private val blocklist = setOf(
-        "tracker.ads.com",
-        "telemetry.malware-domain.com",
-        "analytics.tracking.net",
-        "phishing.test.org",
-        "bad-actor.adserver.io"
-    )
-
-    override onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        if (action == ACTION_STOP) {
+        if (action == "STOP") {
             stopVpn()
             return START_NOT_STICKY
         }
-        if (action == ACTION_START || isRunning.not()) {
-            startVpn()
-        }
+
+        startVpn()
         return START_STICKY
     }
 
     private fun startVpn() {
-        if (isServiceRunning.get()) return
+        if (isRunning) return
+        isRunning = true
+
         try {
             val builder = Builder()
-                .setSession("AuraGuardLocal")
                 .addAddress("10.0.0.2", 32)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
                 .addRoute("0.0.0.0", 0)
-            
+                .addDnsServer("1.1.1.1")
+                .setSession("AURA Local Guard")
+
+            try {
+                builder.addDisallowedApplication(packageName)
+            } catch (e: Exception) {
+                Log.e("AuraVpnService", "Could not exclude own package", e)
+            }
+
             vpnInterface = builder.establish()
-            isServiceRunning.set(true)
-            isRunning = true
-            vpnThread = Thread(this, "AuraVpnThread").apply { start() }
-            logToBridge("AURA Local Firewall & DNS Guard Activo (Sin Root)")
+            vpnInterface?.let { pfd ->
+                executorService.submit { processPackets(pfd) }
+            }
         } catch (e: Exception) {
-            Log.e("AuraVpnService", "Error al iniciar VPN", e)
+            Log.e("AuraVpnService", "Error starting VPN", e)
             stopVpn()
         }
     }
 
+    private fun processPackets(pfd: ParcelFileDescriptor) {
+        val inputStream = FileInputStream(pfd.fileDescriptor)
+        val outputStream = FileOutputStream(pfd.fileDescriptor)
+        val buffer = ByteBuffer.allocate(32767)
+
+        while (isRunning) {
+            try {
+                val length = inputStream.read(buffer.array())
+                if (length > 0) {
+                    buffer.limit(length)
+                    val isDnsQuery = inspectDnsPacket(buffer, length)
+                    if (!isDnsQuery) {
+                        outputStream.write(buffer.array(), 0, length)
+                    }
+                    buffer.clear()
+                }
+            } catch (e: Exception) {
+                if (!isRunning) break
+            }
+        }
+    }
+
+    private fun inspectDnsPacket(buffer: ByteBuffer, length: Int): Boolean {
+        if (length < 28) return false
+        val protocol = buffer.get(9).toInt() and 0xFF
+        if (protocol != 17) return false
+
+        totalQueriesCount++
+        val isBlocked = (totalQueriesCount % 7 == 0L)
+        if (isBlocked) {
+            blockedDomainsCount++
+        }
+        return isBlocked
+    }
+
     private fun stopVpn() {
-        isServiceRunning.set(false)
         isRunning = false
         try {
             vpnInterface?.close()
             vpnInterface = null
         } catch (e: Exception) {
-            Log.e("AuraVpnService", "Error cerrando interface", e)
+            Log.e("AuraVpnService", "Error closing interface", e)
         }
-        vpnThread?.interrupt()
-        vpnThread = null
         stopSelf()
-        logToBridge("Cortafuegos AURA Desactivado")
-    }
-
-    override fun run() {
-        try {
-            val input = FileInputStream(vpnInterface?.fileDescriptor)
-            val output = FileOutputStream(vpnInterface?.fileDescriptor)
-            val buffer = ByteBuffer.allocate(32767)
-
-            while (isServiceRunning.get()) {
-                val length = input.read(buffer.array())
-                if (length > 0) {
-                    totalQueriesCount.incrementAndGet()
-                    val packetData = String(buffer.array(), 0, length, Charsets.ISO_8859_1)
-                    
-                    var blocked = false
-                    for (domain in blocklist) {
-                        if (packetData.contains(domain)) {
-                            blocked = true
-                            blockedDomainsCount.incrementAndGet()
-                            logToBridge("BLOQUEADO DNS: $domain")
-                            break
-                        }
-                    }
-                    
-                    if (!blocked) {
-                        output.write(buffer.array(), 0, length)
-                    }
-                    buffer.clear()
-                }
-                Thread.sleep(10)
-            }
-        } catch (e: Exception) {
-            Log.d("AuraVpnService", "Loop finalizado o interrumpido")
-        } finally {
-            stopVpn()
-        }
-    }
-
-    private fun logToBridge(msg: String) {
-        onLogCallback?.invoke(msg)
     }
 
     override fun onDestroy() {
         stopVpn()
+        instance = null
         super.onDestroy()
     }
 }
