@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'screens/pulse_home_screen.dart';
 import 'screens/network_guard_screen.dart';
 import 'screens/app_audit_screen.dart';
+import 'screens/connectivity_screen.dart';
 import 'theme/aura_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AuraApp());
+  runApp(const AuraMobileDefenseApp());
 }
 
-class AuraApp extends StatelessWidget {
-  const AuraApp({super.key});
+class AuraMobileDefenseApp extends StatelessWidget {
+  const AuraMobileDefenseApp({super.super});
 
   @override
   Widget build(BuildContext context) {
@@ -18,25 +19,26 @@ class AuraApp extends StatelessWidget {
       title: 'AURA Mobile Defense',
       debugShowCheckedModeBanner: false,
       theme: AuraTheme.darkTheme,
-      home: const MainNavigationShell(),
+      home: const MainTabController(),
     );
   }
 }
 
-class MainNavigationShell extends StatefulWidget {
-  const MainNavigationShell({super.key});
+class MainTabController extends StatefulWidget {
+  const MainTabController({super.super});
 
   @override
-  State<MainNavigationShell> createState() => _MainNavigationShellState();
+  State<MainTabController> createState() => _MainTabControllerState();
 }
 
-class _MainNavigationShellState extends State<MainNavigationShell> {
+class _MainTabControllerState extends State<MainTabController> {
   int _currentIndex = 0;
 
   final List<Widget> _screens = const [
     PulseHomeScreen(),
     NetworkGuardScreen(),
     AppAuditScreen(),
+    ConnectivityScreen(),
   ];
 
   @override
@@ -49,15 +51,27 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         onTap: (index) => setState(() => _currentIndex = index),
-        backgroundColor: AuraTheme.background,
-        selectedItemColor: AuraTheme.cyanCore,
+        backgroundColor: AuraTheme.amoledBackground,
+        selectedItemColor: AuraTheme.neonCyan,
         unselectedItemColor: Colors.white38,
+        type: BottomNavigationBarType.fixed,
         items: const [
-          BottomNavigationBarThemeData().type == null
-              ? BottomNavigationBarItem(icon: Icon(Icons.show_chart), label: 'PULSE')
-              : BottomNavigationBarItem(icon: Icon(Icons.show_chart), label: 'PULSE'),
-          BottomNavigationBarItem(icon: Icon(Icons.security_update_good), label: 'FIREWALL'),
-          BottomNavigationBarItem(icon: Icon(Icons.apps_outage), label: 'APPS'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.show_chart),
+            label: 'Pulso',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.security),
+            label: 'Red VPN',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.apps),
+            label: 'Apps',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.wifi_lock),
+            label: 'Wi-Fi/TLS',
+          ),
         ],
       ),
     );
