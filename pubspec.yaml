@@ -1,16 +1,17 @@
 name: aura_mobile_defense
 description: "Aura Mo (AURA Mobile Defense) - Motor Rootless de Ciberdefensa y Telemetría Android"
 publish_to: 'none'
-version: 2.0.0+2
+version: 2.1.0+3
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  sdk: '>=3.13.0 <4.0.0'
 
 dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
   crypto: ^3.0.3
+  material_ui: ^1.14.0
 
 dev_dependencies:
   flutter_test:

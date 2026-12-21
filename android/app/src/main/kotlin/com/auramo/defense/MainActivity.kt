@@ -1,8 +1,10 @@
 package com.auramo.defense
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -23,9 +25,12 @@ class MainActivity : FlutterActivity() {
 
     private val REQ_VPN_PERMISSION = 1001
     private val REQ_PICK_FILE = 1002
+    private val REQ_WIFI_PERMISSIONS = 1003
+    private val REQ_NOTIFICATIONS = 1004
 
     private var pendingVpnResult: MethodChannel.Result? = null
     private var pendingFileResult: MethodChannel.Result? = null
+    private var pendingWifiPermissionResult: MethodChannel.Result? = null
     private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var telemetryRunnable: Runnable? = null
@@ -45,26 +50,32 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "isVpnActive" -> {
-                        result.success(AuraVpnService.isRunningActive)
+                        result.success(AuraVpnService.isTunnelEstablished())
                     }
 
                     "startVpnService", "startVpn" -> {
+                        requestNotificationPermissionIfNeeded()
                         val prepIntent = VpnService.prepare(this)
                         if (prepIntent != null) {
                             pendingVpnResult = result
                             startActivityForResult(prepIntent, REQ_VPN_PERMISSION)
                         } else {
-                            startService(Intent(this, AuraVpnService::class.java))
-                            result.success(true)
+                            startVpnAndReply(result)
                         }
                     }
 
                     "stopVpnService", "stopVpn" -> {
-                        val stopIntent = Intent(this, AuraVpnService::class.java).apply {
-                            action = "STOP"
+                        AuraVpnService.requestStop(this)
+                        executor.execute {
+                            val deadline = System.currentTimeMillis() + 3000
+                            while (AuraVpnService.isTunnelEstablished() &&
+                                System.currentTimeMillis() < deadline
+                            ) {
+                                Thread.sleep(50)
+                            }
+                            val stopped = !AuraVpnService.isTunnelEstablished()
+                            runOnUiThread { result.success(stopped) }
                         }
-                        startService(stopIntent)
-                        result.success(true)
                     }
 
                     "getVpnRules" -> {
@@ -133,6 +144,20 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "getWifiPermissionStatus" -> {
+                        result.success(wifiPermissionStatus())
+                    }
+
+                    "requestWifiPermissions" -> {
+                        val missing = missingWifiPermissions()
+                        if (missing.isEmpty()) {
+                            result.success(wifiPermissionStatus())
+                        } else {
+                            pendingWifiPermissionResult = result
+                            requestPermissions(missing.toTypedArray(), REQ_WIFI_PERMISSIONS)
+                        }
+                    }
+
                     "inspectTlsCertificate" -> {
                         val domain = call.argument<String>("domain") ?: ""
                         if (domain.isEmpty()) {
@@ -177,12 +202,15 @@ class MainActivity : FlutterActivity() {
                     telemetryRunnable?.let { mainHandler.removeCallbacks(it) }
                     val runnable = object : Runnable {
                         override fun run() {
+                            val active = AuraVpnService.isTunnelEstablished()
                             events?.success(
                                 mapOf(
                                     "queries" to AuraVpnService.totalQueriesCount.toInt(),
                                     "blocked" to AuraVpnService.blockedDomainsCount.toInt(),
                                     "upstreamDns" to AuraVpnService.upstreamDnsIp,
-                                    "status" to if (AuraVpnService.isRunningActive) "ACTIVE" else "INACTIVE",
+                                    "status" to if (active) "ACTIVE" else "INACTIVE",
+                                    "tunnelEstablished" to active,
+                                    "lastStartError" to (AuraVpnService.lastStartError ?: ""),
                                     "recentLogs" to AuraVpnService.getRecentLogsList()
                                 )
                             )
@@ -200,9 +228,64 @@ class MainActivity : FlutterActivity() {
             })
     }
 
+    private fun startVpnAndReply(result: MethodChannel.Result) {
+        executor.execute {
+            val ok = AuraVpnService.startAndWait(this, 8000)
+            val payload = mapOf(
+                "started" to ok,
+                "tunnelEstablished" to AuraVpnService.isTunnelEstablished(),
+                "error" to (AuraVpnService.lastStartError ?: if (ok) "" else "La interfaz TUN no quedó activa")
+            )
+            runOnUiThread { result.success(payload) }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun missingWifiPermissions(): List<String> {
+        val needed = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+        return needed.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun wifiPermissionStatus(): Map<String, Any> {
+        val location = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val nearby = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return mapOf(
+            "available" to true,
+            "locationGranted" to location,
+            "nearbyWifiGranted" to nearby,
+            "wifiPermissionGranted" to (location || nearby),
+            "needsNearbyWifi" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        )
+    }
+
     private fun buildCompositeTelemetry(): Map<String, Any> {
         val rooted = checkReadOnlyRootSignals()
-        val vpnActive = AuraVpnService.isRunningActive
+        val vpnActive = AuraVpnService.isTunnelEstablished()
         val posture = NetworkTrustInspector(this).getNetworkAndPostureStatus()
         val deviceSecure = posture["isDeviceSecure"] == true
         val adbEnabled = posture["usbDebugging"] == true
@@ -238,7 +321,7 @@ class MainActivity : FlutterActivity() {
             mapOf(
                 "id" to "dns",
                 "title" to if (vpnActive) "Cortafuegos DNS Aura activo" else if (privateDnsMode != "off") "DNS Privado DoT activo" else "Tráfico DNS sin cifrado/filtro",
-                "detail" to if (vpnActive) "Filtrando consultas locales hacia ${AuraVpnService.upstreamDnsIp}" else if (privateDnsMode != "off") "Modo $privateDnsMode activo en Android" else "Toca para encender Red VPN local",
+                "detail" to if (vpnActive) "Túnel TUN establecido · filtrando hacia ${AuraVpnService.upstreamDnsIp}" else if (privateDnsMode != "off") "Modo $privateDnsMode activo en Android" else "Toca para encender Red VPN local",
                 "ok" to (vpnActive || privateDnsMode != "off"),
                 "actionType" to "vpn"
             ),
@@ -252,9 +335,11 @@ class MainActivity : FlutterActivity() {
         )
 
         return mapOf(
+            "available" to true,
             "threatScore" to score,
             "isRooted" to rooted,
             "vpnActive" to vpnActive,
+            "tunnelEstablished" to vpnActive,
             "nodesMonitored" to AuraVpnService.totalQueriesCount.toInt(),
             "totalQueries" to AuraVpnService.totalQueriesCount.toInt(),
             "blockedQueries" to AuraVpnService.blockedDomainsCount.toInt(),
@@ -273,10 +358,16 @@ class MainActivity : FlutterActivity() {
             "security" -> Settings.ACTION_SECURITY_SETTINGS
             "developer" -> Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
             "vpn" -> Settings.ACTION_VPN_SETTINGS
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "app" -> Settings.ACTION_APPLICATION_DETAILS_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
         return try {
-            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (target == "app") {
+                intent.data = android.net.Uri.fromParts("package", packageName, null)
+            }
+            startActivity(intent)
             true
         } catch (_: Exception) {
             try {
@@ -307,11 +398,16 @@ class MainActivity : FlutterActivity() {
         if (requestCode == REQ_VPN_PERMISSION) {
             val cb = pendingVpnResult
             pendingVpnResult = null
-            if (resultCode == Activity.RESULT_OK) {
-                startService(Intent(this, AuraVpnService::class.java))
-                cb?.success(true)
+            if (resultCode == Activity.RESULT_OK && cb != null) {
+                startVpnAndReply(cb)
             } else {
-                cb?.success(false)
+                cb?.success(
+                    mapOf(
+                        "started" to false,
+                        "tunnelEstablished" to false,
+                        "error" to "Permiso VPN denegado por el usuario"
+                    )
+                )
             }
         } else if (requestCode == REQ_PICK_FILE) {
             val cb = pendingFileResult
@@ -325,6 +421,19 @@ class MainActivity : FlutterActivity() {
             } else {
                 cb?.success(null)
             }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WIFI_PERMISSIONS) {
+            val cb = pendingWifiPermissionResult
+            pendingWifiPermissionResult = null
+            cb?.success(wifiPermissionStatus())
         }
     }
 }

@@ -53,29 +53,62 @@ class SecurityPosture {
     this.totalQueries = 0,
     this.blockedQueries = 0,
     this.checks = const [],
+    this.available = true,
+    this.error,
   });
+
+  final bool available;
+  final String? error;
 
   factory SecurityPosture.initial() {
     return const SecurityPosture(
-      score: 92,
-      status: DefenseStatus.optimal,
+      score: 0,
+      status: DefenseStatus.warning,
       activeThreats: 0,
       vpnProtected: false,
       systemIntegrity: true,
+      available: false,
+      error: 'Leyendo telemetría nativa del dispositivo…',
       checks: [
         PostureCheckItem(
-          id: 'integrity',
-          title: 'Ejecución Rootless Oficial',
-          detail: 'Sin privilegios root ni alteración del sistema',
-          ok: true,
+          id: 'pending',
+          title: 'Telemetría nativa pendiente',
+          detail: 'Esperando lectura real del motor Android',
+          ok: false,
+        ),
+      ],
+    );
+  }
+
+  factory SecurityPosture.unavailable(String error) {
+    return SecurityPosture(
+      score: 0,
+      status: DefenseStatus.critical,
+      activeThreats: 1,
+      vpnProtected: false,
+      systemIntegrity: true,
+      available: false,
+      error: error,
+      checks: [
+        PostureCheckItem(
+          id: 'native',
+          title: 'Motor nativo no disponible',
+          detail: error,
+          ok: false,
         ),
       ],
     );
   }
 
   factory SecurityPosture.fromTelemetry(Map<String, dynamic> data) {
+    if (data['available'] == false) {
+      return SecurityPosture.unavailable(
+        data['error']?.toString() ??
+            'La telemetría nativa no está disponible.',
+      );
+    }
     final rooted = data['isRooted'] == true;
-    final score = (data['threatScore'] as num?)?.toInt() ?? 90;
+    final score = (data['threatScore'] as num?)?.toInt() ?? 0;
     final rawChecks = (data['checks'] as List<dynamic>?) ?? const [];
     final checks = rawChecks
         .whereType<Map>()
@@ -100,6 +133,7 @@ class SecurityPosture {
       totalQueries: (data['totalQueries'] as num?)?.toInt() ?? 0,
       blockedQueries: (data['blockedQueries'] as num?)?.toInt() ?? 0,
       checks: checks,
+      available: true,
     );
   }
 }
@@ -129,12 +163,12 @@ class PulseTelemetry {
     );
   }
 
-  factory PulseTelemetry.fallback() {
+  factory PulseTelemetry.unavailable() {
     return const PulseTelemetry(
-      status: 'STABLE',
-      integrityScore: 99,
+      status: 'UNAVAILABLE',
+      integrityScore: 0,
       activeThreats: 0,
-      nodesMonitored: 128,
+      nodesMonitored: 0,
       vpnStatus: 'DISCONNECTED',
     );
   }
@@ -187,6 +221,8 @@ class AppAuditItem {
   final bool isSideloaded;
   final int riskScore;
   final List<String> permissions;
+  final List<String> grantedPermissions;
+  final List<String> declaredOnlyPermissions;
   final List<String> riskReasons;
   final bool hasAccessibility;
   final bool isDeviceAdmin;
@@ -201,6 +237,8 @@ class AppAuditItem {
     required this.isSideloaded,
     required this.riskScore,
     required this.permissions,
+    this.grantedPermissions = const [],
+    this.declaredOnlyPermissions = const [],
     this.riskReasons = const [],
     required this.hasAccessibility,
     this.isDeviceAdmin = false,
@@ -217,6 +255,14 @@ class AppAuditItem {
       isSideloaded: map['isSideloaded'] as bool? ?? false,
       riskScore: (map['riskScore'] as num?)?.toInt() ?? 0,
       permissions: (map['permissions'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
+      grantedPermissions: (map['grantedPermissions'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          [],
+      declaredOnlyPermissions: (map['declaredOnlyPermissions'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           [],
@@ -242,5 +288,7 @@ class AppAuditItem {
         'riskScore': riskScore,
         'riskReasons': riskReasons,
         'permissions': permissions,
+        'grantedPermissions': grantedPermissions,
+        'declaredOnlyPermissions': declaredOnlyPermissions,
       };
 }

@@ -1,9 +1,13 @@
 package com.auramo.defense
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
@@ -19,33 +23,66 @@ class NetworkTrustInspector(private val context: Context) {
     @Suppress("DEPRECATION")
     fun getNetworkAndPostureStatus(): Map<String, Any> {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val activeNetwork = cm.activeNetwork
-        val capabilities = cm.getNetworkCapabilities(activeNetwork)
-        val linkProps = cm.getLinkProperties(activeNetwork)
+        val vpnActive = AuraVpnService.isTunnelEstablished()
+        val physicalNetwork = findUnderlyingNetwork(cm)
+        val capabilities = physicalNetwork?.let { cm.getNetworkCapabilities(it) }
+        val linkProps = physicalNetwork?.let { cm.getLinkProperties(it) }
 
         val isWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ?: false
         val isCellular = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ?: false
         val isCaptivePortal = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ?: false
+        val isConnected = physicalNetwork != null &&
+            (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true)
 
-        var wifiSSID = "Desconectado"
+        val locationGranted = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val nearbyGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            true
+        }
+        val wifiPermissionGranted = locationGranted || nearbyGranted
+
+        var wifiSSID = if (isConnected) "No disponible" else "Desconectado"
         var wifiSecurity = "N/A"
         var wifiFreqMhz = 0
         var wifiLinkMbps = 0
+        var ssidAvailable = false
+        var bssid: String? = null
 
         if (isWifi) {
             val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val info = wifiManager.connectionInfo
-            if (info != null && info.ssid != null && info.ssid != "<unknown ssid>") {
-                wifiSSID = info.ssid.trim('"')
+            val wifiInfo = readWifiInfo(capabilities, wifiManager)
+            val rawSsid = wifiInfo?.ssid?.trim('"')
+            if (!rawSsid.isNullOrBlank() && rawSsid != "<unknown ssid>" && rawSsid != "0x") {
+                wifiSSID = rawSsid
+                ssidAvailable = true
+            } else if (!wifiPermissionGranted) {
+                wifiSSID = "SSID oculto: concede ubicación o Wi-Fi cercano"
             } else {
-                wifiSSID = "Wi-Fi Activo"
+                wifiSSID = "SSID no disponible"
             }
-            wifiFreqMhz = info?.frequency ?: 0
-            wifiLinkMbps = info?.linkSpeed ?: 0
-            wifiSecurity = if (isCaptivePortal) "Portal Cautivo / Abierta" else "WPA2/WPA3 Protegida"
+            wifiFreqMhz = wifiInfo?.frequency ?: 0
+            wifiLinkMbps = wifiInfo?.linkSpeed ?: 0
+            bssid = wifiInfo?.bssid
+
+            val securityType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    wifiInfo?.currentSecurityType
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val capabilitiesScan = scanCapabilities(wifiManager, bssid, wifiSSID, ssidAvailable)
+            wifiSecurity = WifiSecurityParser.resolve(securityType, capabilitiesScan)
+            if (isCaptivePortal && wifiSecurity == "Abierta") {
+                wifiSecurity = "Abierta / Portal cautivo"
+            }
         } else if (isCellular) {
             wifiSSID = "Red Móvil Datos"
-            wifiSecurity = "Cifrado Estándar Operador"
+            wifiSecurity = "Cifrado de operador (no Wi-Fi)"
         }
 
         val localIp = linkProps?.linkAddresses
@@ -94,13 +131,20 @@ class NetworkTrustInspector(private val context: Context) {
         ) != 0
 
         return mapOf(
-            "isConnected" to (activeNetwork != null),
+            "available" to true,
+            "isConnected" to isConnected,
             "isWifi" to isWifi,
             "isCellular" to isCellular,
             "wifiSSID" to wifiSSID,
             "wifiSecurity" to wifiSecurity,
             "wifiFreqMhz" to wifiFreqMhz,
             "wifiLinkMbps" to wifiLinkMbps,
+            "ssidAvailable" to ssidAvailable,
+            "wifiPermissionGranted" to wifiPermissionGranted,
+            "locationPermissionGranted" to locationGranted,
+            "nearbyWifiPermissionGranted" to nearbyGranted,
+            "vpnActive" to vpnActive,
+            "inspectedPhysicalNetwork" to (physicalNetwork != null),
             "localIp" to localIp,
             "gatewayIp" to gatewayIp,
             "dnsServers" to dnsServers,
@@ -164,5 +208,73 @@ class NetworkTrustInspector(private val context: Context) {
                 )
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findUnderlyingNetwork(cm: ConnectivityManager): Network? {
+        var wifi: Network? = null
+        var cellular: Network? = null
+        var other: Network? = null
+        for (network in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            ) {
+                continue
+            }
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> wifi = network
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellular = network
+                else -> if (other == null) other = network
+            }
+        }
+        if (wifi != null) return wifi
+        if (cellular != null) return cellular
+        if (other != null) return other
+
+        val active = cm.activeNetwork ?: return null
+        val activeCaps = cm.getNetworkCapabilities(active)
+        return if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+            null
+        } else {
+            active
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readWifiInfo(capabilities: NetworkCapabilities?, wifiManager: WifiManager): WifiInfo? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val transport = capabilities?.transportInfo
+            if (transport is WifiInfo) return transport
+        }
+        return try {
+            wifiManager.connectionInfo
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scanCapabilities(
+        wifiManager: WifiManager,
+        bssid: String?,
+        ssid: String,
+        ssidAvailable: Boolean
+    ): String? {
+        return try {
+            val results = wifiManager.scanResults ?: return null
+            val match = results.firstOrNull { scan ->
+                (!bssid.isNullOrBlank() && scan.BSSID.equals(bssid, ignoreCase = true)) ||
+                    (ssidAvailable && scan.SSID == ssid)
+            }
+            match?.capabilities
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 }

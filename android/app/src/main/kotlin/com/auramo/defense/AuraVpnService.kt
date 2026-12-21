@@ -1,34 +1,54 @@
 package com.auramo.defense
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetAddress
 import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AuraVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var outputStream: FileOutputStream? = null
     @Volatile
     private var isRunning = false
     private val readExecutor = Executors.newSingleThreadExecutor()
     private val dnsExecutor = Executors.newFixedThreadPool(4)
     private val writeLock = Any()
+    private var packetEngine: VpnPacketEngine? = null
 
     companion object {
+        private const val TAG = "AuraVpnService"
         private const val PREFS_NAME = "aura_mo_prefs"
         private const val KEY_BLOCKED = "custom_blocked_domains"
         private const val KEY_ALLOWED = "custom_allowed_domains"
         private const val KEY_UPSTREAM = "upstream_dns"
+        private const val CHANNEL_ID = "aura_mo_dns_filter"
+        private const val NOTIFICATION_ID = 5301
+        const val ACTION_STOP = "com.auramo.defense.STOP_VPN"
+        const val DNS_IPV4 = "10.0.0.1"
+        const val DNS_IPV6 = "fd00:6175:7261::1"
 
         @Volatile
         var isRunningActive = false
+            private set
+
+        @Volatile
+        var lastStartError: String? = null
+            private set
+
         var instance: AuraVpnService? = null
         @Volatile
         var blockedDomainsCount = 0L
@@ -40,70 +60,60 @@ class AuraVpnService : VpnService() {
         val customBlocked = linkedSetOf<String>()
         val customAllowed = linkedSetOf<String>()
         val recentLogs = ConcurrentLinkedDeque<Map<String, Any>>()
+        val builtInBlockList: Set<String> = DnsFilter.builtInBlockList
 
-        val builtInBlockList = setOf(
-            "tracking.example.com",
-            "ads.malware-domain.org",
-            "telemetry.badapp.io",
-            "phishing.test.net",
-            "doubleclick.net",
-            "adservice.google.com",
-            "pagead2.googlesyndication.com",
-            "googlesyndication.com",
-            "google-analytics.com",
-            "app-measurement.com",
-            "mixpanel.com",
-            "api.mixpanel.com",
-            "amplitude.com",
-            "api.amplitude.com",
-            "appsflyer.com",
-            "launches.appsflyer.com",
-            "adjust.com",
-            "app.adjust.com",
-            "branch.io",
-            "api.branch.io",
-            "onesignal.com",
-            "bugsnag.com",
-            "sentry.io",
-            "pixel.facebook.com",
-            "an.facebook.com",
-            "ads.tiktok.com",
-            "analytics.tiktok.com",
-            "log.tiktokv.com",
-            "ads.twitter.com",
-            "analytics.twitter.com",
-            "ads.yahoo.com",
-            "metrics.icloud.com",
-            "telemetry.xiaomi.com",
-            "tracking.miui.com",
-            "data.mistat.xiaomi.com",
-            "sdkconfig.ad.xiaomi.com",
-            "ad.doubleclick.net",
-            "stats.g.doubleclick.net",
-            "pubads.g.doubleclick.net",
-            "securepubads.g.doubleclick.net",
-            "ads.pubmatic.com",
-            "openx.net",
-            "rubiconproject.com",
-            "criteo.com",
-            "taboola.com",
-            "outbrain.com",
-            "scorecardresearch.com",
-            "quantserve.com",
-            "moatads.com",
-            "chartboost.com",
-            "unityads.unity3d.com",
-            "vungle.com",
-            "applovin.com",
-            "inmobi.com",
-            "mopub.com",
-            "flurry.com",
-            "crashlytics.com",
-            "coinhive.com",
-            "coin-hive.com",
-            "cryptoloot.pro",
-            "authedmine.com"
-        )
+        private val startLatchLock = Any()
+        private var startLatch: CountDownLatch? = null
+        private val startFailed = AtomicBoolean(false)
+
+        fun isTunnelEstablished(): Boolean {
+            val svc = instance
+            return isRunningActive && svc?.vpnInterface != null && svc.isRunning
+        }
+
+        fun startAndWait(context: Context, timeoutMs: Long = 8000): Boolean {
+            lastStartError = null
+            startFailed.set(false)
+            val latch = CountDownLatch(1)
+            synchronized(startLatchLock) {
+                startLatch = latch
+            }
+            val intent = Intent(context, AuraVpnService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                lastStartError = e.localizedMessage ?: "No se pudo iniciar el servicio VPN"
+                return false
+            }
+            return try {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+                isTunnelEstablished()
+            } catch (_: InterruptedException) {
+                isTunnelEstablished()
+            }
+        }
+
+        fun requestStop(context: Context) {
+            val intent = Intent(context, AuraVpnService::class.java).apply {
+                action = ACTION_STOP
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {
+                instance?.stopVpn()
+            }
+        }
+
+        private fun signalStartFinished() {
+            synchronized(startLatchLock) {
+                startLatch?.countDown()
+                startLatch = null
+            }
+        }
 
         fun loadPrefs(context: Context) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -158,10 +168,12 @@ class AuraVpnService : VpnService() {
             loadPrefs(context)
             synchronized(this) {
                 return mapOf(
+                    "available" to true,
                     "blocked" to customBlocked.toList(),
                     "allowed" to customAllowed.toList(),
                     "upstreamDns" to upstreamDnsIp,
-                    "builtInCount" to builtInBlockList.size
+                    "builtInCount" to builtInBlockList.size,
+                    "tunnelEstablished" to isTunnelEstablished()
                 )
             }
         }
@@ -195,258 +207,177 @@ class AuraVpnService : VpnService() {
         super.onCreate()
         instance = this
         loadPrefs(this)
+        createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") {
+        if (intent?.action == ACTION_STOP || intent?.action == "STOP") {
             stopVpn()
             return START_NOT_STICKY
         }
         loadPrefs(this)
+        startAsForeground()
         startVpn()
         return START_STICKY
     }
 
+    private fun startAsForeground() {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        val pending = PendingIntent.getActivity(
+            this,
+            0,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+            .setContentTitle("Aura Mo")
+            .setContentText("Filtro DNS local activo")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOngoing(true)
+            .setContentIntent(pending)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Filtro DNS Aura Mo",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Notificación persistente del cortafuegos DNS local"
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
     private fun startVpn() {
-        if (isRunning) return
-        isRunning = true
-        isRunningActive = true
+        if (isTunnelEstablished()) {
+            signalStartFinished()
+            return
+        }
+        isRunningActive = false
+        lastStartError = null
 
         try {
             val builder = Builder()
                 .addAddress("10.0.0.2", 32)
-                .addRoute("10.0.0.1", 32)
-                .addDnsServer("10.0.0.1")
+                .addRoute(DNS_IPV4, 32)
+                .addDnsServer(DNS_IPV4)
+                .addAddress("fd00:6175:7261::2", 128)
+                .addRoute(DNS_IPV6, 128)
+                .addDnsServer(DNS_IPV6)
                 .setMtu(1500)
                 .setSession("Aura Mo DNS Guard")
+                .setBlocking(true)
 
             try {
                 builder.addDisallowedApplication(packageName)
             } catch (e: Exception) {
-                Log.e("AuraVpnService", "No se pudo excluir paquete propio", e)
+                Log.e(TAG, "No se pudo excluir paquete propio", e)
             }
 
             vpnInterface = builder.establish()
-            vpnInterface?.let { pfd ->
-                readExecutor.submit { processPackets(pfd) }
-            } ?: run {
+            val pfd = vpnInterface
+            if (pfd == null) {
+                lastStartError = "Android no estableció la interfaz TUN"
+                startFailed.set(true)
                 stopVpn()
+                return
             }
+
+            outputStream = FileOutputStream(pfd.fileDescriptor)
+            packetEngine = VpnPacketEngine(
+                vpn = this,
+                dnsExecutor = dnsExecutor,
+                writeLock = writeLock,
+                outputProvider = { outputStream },
+                isActive = { isRunning && isRunningActive },
+                onQuery = { domain, blocked, category ->
+                    totalQueriesCount++
+                    if (blocked) blockedDomainsCount++
+                    if (!domain.isNullOrBlank()) {
+                        recordLog(domain, blocked, category)
+                    }
+                },
+                decide = { domain ->
+                    synchronized(Companion) {
+                        DnsFilter.decide(domain, customAllowed, customBlocked)
+                    }
+                },
+                upstreamIp = { upstreamDnsIp }
+            )
+            isRunning = true
+            isRunningActive = true
+            lastStartError = null
+            readExecutor.submit { processPackets(pfd) }
+            signalStartFinished()
         } catch (e: Exception) {
-            Log.e("AuraVpnService", "Error iniciando VPN", e)
+            Log.e(TAG, "Error iniciando VPN", e)
+            lastStartError = e.localizedMessage ?: "Error iniciando VPN"
+            startFailed.set(true)
             stopVpn()
         }
     }
 
     private fun processPackets(pfd: ParcelFileDescriptor) {
         val inputStream = FileInputStream(pfd.fileDescriptor)
-        val outputStream = FileOutputStream(pfd.fileDescriptor)
         val packet = ByteArray(32767)
+        val engine = packetEngine ?: return
 
         while (isRunning) {
             try {
                 val length = inputStream.read(packet)
-                if (length < 28) continue
-
-                val version = (packet[0].toInt() ushr 4) and 0x0F
-                if (version != 4) continue
-                val ihl = (packet[0].toInt() and 0x0F) * 4
-                if (ihl < 20 || length < ihl + 8) continue
-
-                val protocol = packet[9].toInt() and 0xFF
-                if (protocol != 17) continue
-
-                val dstPort = ((packet[ihl + 2].toInt() and 0xFF) shl 8) or
-                    (packet[ihl + 3].toInt() and 0xFF)
-                if (dstPort != 53) continue
-
-                val dnsOffset = ihl + 8
-                val dnsLength = length - dnsOffset
-                if (dnsLength <= 12) continue
-
-                val copyReq = packet.copyOf(length)
-                dnsExecutor.submit {
-                    handleDnsPacket(copyReq, ihl, dnsOffset, dnsLength, outputStream)
+                if (length <= 0) {
+                    if (!isRunning) break
+                    continue
                 }
+                engine.handlePacket(packet, length)
             } catch (e: Exception) {
                 if (!isRunning) break
+                Log.w(TAG, "Lectura TUN interrumpida", e)
             }
         }
-    }
-
-    private fun handleDnsPacket(
-        req: ByteArray,
-        ihl: Int,
-        dnsOffset: Int,
-        dnsLength: Int,
-        outputStream: FileOutputStream
-    ) {
-        val domain = parseDnsDomain(req, dnsOffset, dnsLength)
-        totalQueriesCount++
-
-        var blocked = false
-        var category = "Permitido"
-
-        if (domain != null) {
-            val isAllowed = synchronized(Companion) {
-                customAllowed.any { domain == it || domain.endsWith(".$it") }
-            }
-            if (isAllowed) {
-                blocked = false
-                category = "Lista Blanca"
-            } else {
-                val isCustomBlocked = synchronized(Companion) {
-                    customBlocked.any { domain == it || domain.endsWith(".$it") }
-                }
-                when {
-                    isCustomBlocked -> {
-                        blocked = true
-                        category = "Regla Personalizada"
-                    }
-                    builtInBlockList.any { domain == it || domain.endsWith(".$it") } -> {
-                        blocked = true
-                        category = "Rastreador / Ads"
-                    }
-                    domain.contains("phishing") || domain.contains("malware") ||
-                        domain.contains("spyware") || domain.contains("cryptoloot") -> {
-                        blocked = true
-                        category = "Amenaza Heurística"
-                    }
-                    domain.endsWith(".gq") || domain.endsWith(".tk") ||
-                        domain.endsWith(".cf") || domain.endsWith(".ml") -> {
-                        blocked = true
-                        category = "TLD Alto Riesgo"
-                    }
-                }
-            }
-            recordLog(domain, blocked, category)
-        }
-
-        val dnsReply: ByteArray? = if (blocked) {
-            blockedDomainsCount++
-            buildNxDomainReply(req, dnsOffset, dnsLength)
-        } else {
-            val upstream = InetAddress.getByName(upstreamDnsIp)
-            forwardDnsQuery(req, dnsOffset, dnsLength, upstream)
-        }
-
-        if (dnsReply != null && isRunning) {
-            val ipUdpReply = wrapIpv4UdpReply(req, ihl, dnsReply)
-            synchronized(writeLock) {
-                try {
-                    outputStream.write(ipUdpReply)
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
-    private fun parseDnsDomain(buf: ByteArray, dnsStart: Int, dnsLen: Int): String? {
-        var pos = dnsStart + 12
-        val end = dnsStart + dnsLen
-        val sb = StringBuilder()
-        while (pos < end) {
-            val labelLen = buf[pos].toInt() and 0xFF
-            pos++
-            if (labelLen == 0) break
-            if (pos + labelLen > end) return null
-            if (sb.isNotEmpty()) sb.append('.')
-            for (i in 0 until labelLen) {
-                sb.append((buf[pos + i].toInt() and 0xFF).toChar())
-            }
-            pos += labelLen
-        }
-        return if (sb.isEmpty()) null else sb.toString().lowercase()
-    }
-
-    private fun buildNxDomainReply(req: ByteArray, dnsStart: Int, dnsLen: Int): ByteArray {
-        val resp = ByteArray(dnsLen)
-        System.arraycopy(req, dnsStart, resp, 0, dnsLen)
-        resp[2] = (0x81).toByte()
-        resp[3] = (0x83).toByte()
-        resp[6] = 0
-        resp[7] = 0
-        return resp
-    }
-
-    private fun forwardDnsQuery(
-        req: ByteArray,
-        dnsStart: Int,
-        dnsLen: Int,
-        upstream: InetAddress
-    ): ByteArray? {
-        var socket: DatagramSocket? = null
-        return try {
-            socket = DatagramSocket()
-            protect(socket)
-            socket.soTimeout = 2500
-            val outPacket = DatagramPacket(req, dnsStart, dnsLen, upstream, 53)
-            socket.send(outPacket)
-            val recvBuf = ByteArray(4096)
-            val inPacket = DatagramPacket(recvBuf, recvBuf.size)
-            socket.receive(inPacket)
-            recvBuf.copyOf(inPacket.length)
-        } catch (_: Exception) {
-            null
-        } finally {
-            try {
-                socket?.close()
-            } catch (_: Exception) {}
-        }
-    }
-
-    private fun wrapIpv4UdpReply(req: ByteArray, reqIhl: Int, dnsPayload: ByteArray): ByteArray {
-        val ihl = 20
-        val udpLen = 8 + dnsPayload.size
-        val totalLen = ihl + udpLen
-        val out = ByteArray(totalLen)
-
-        out[0] = 0x45.toByte()
-        out[1] = 0
-        out[2] = ((totalLen ushr 8) and 0xFF).toByte()
-        out[3] = (totalLen and 0xFF).toByte()
-        out[4] = 0
-        out[5] = 1
-        out[6] = 0x40.toByte()
-        out[7] = 0
-        out[8] = 64
-        out[9] = 17
-
-        System.arraycopy(req, 16, out, 12, 4)
-        System.arraycopy(req, 12, out, 16, 4)
-
-        var sum = 0
-        for (i in 0 until 20 step 2) {
-            sum += ((out[i].toInt() and 0xFF) shl 8) or (out[i + 1].toInt() and 0xFF)
-        }
-        while ((sum ushr 16) != 0) {
-            sum = (sum and 0xFFFF) + (sum ushr 16)
-        }
-        val checksum = sum.inv() and 0xFFFF
-        out[10] = ((checksum ushr 8) and 0xFF).toByte()
-        out[11] = (checksum and 0xFF).toByte()
-
-        out[20] = req[reqIhl + 2]
-        out[21] = req[reqIhl + 3]
-        out[22] = req[reqIhl]
-        out[23] = req[reqIhl + 1]
-        out[24] = ((udpLen ushr 8) and 0xFF).toByte()
-        out[25] = (udpLen and 0xFF).toByte()
-        out[26] = 0
-        out[27] = 0
-
-        System.arraycopy(dnsPayload, 0, out, 28, dnsPayload.size)
-        return out
     }
 
     private fun stopVpn() {
         isRunning = false
         isRunningActive = false
         try {
-            vpnInterface?.close()
-            vpnInterface = null
-        } catch (e: Exception) {
-            Log.e("AuraVpnService", "Error cerrando interfaz VPN", e)
+            outputStream?.close()
+        } catch (_: Exception) {
         }
+        outputStream = null
+        try {
+            vpnInterface?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error cerrando interfaz VPN", e)
+        }
+        vpnInterface = null
+        packetEngine = null
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        signalStartFinished()
         stopSelf()
     }
 
@@ -454,5 +385,10 @@ class AuraVpnService : VpnService() {
         stopVpn()
         instance = null
         super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        stopVpn()
+        super.onRevoke()
     }
 }

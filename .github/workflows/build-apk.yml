@@ -2,7 +2,9 @@ name: Build & Release Android APK
 
 on:
   push:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'cursor/**' ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -24,20 +26,47 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Preparar Gradle y proyecto Android sin sobrescribir Kotlin
+      - name: Verificar estructura Android reproducible
         run: |
-          if [ ! -f android/gradlew ]; then
-            flutter create /tmp/aura_skel --platforms=android --org com.auramo --project-name aura_mo
-            cp -rn /tmp/aura_skel/android/* android/
-            find android/app/src/main -name "MainActivity.*" ! -path "*/com/auramo/defense/*" -delete || true
-          fi
-          sed -i 's/com\.auramo\.aura_mo/com.auramo.defense/g; s/minSdk = flutter.minSdkVersion/minSdk = 24/g; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle android/app/build.gradle.kts 2>/dev/null || true
-          sed -i 's/ package="[^"]*"//g' android/app/src/main/AndroidManifest.xml || true
+          test -f android/gradlew
+          test -f android/settings.gradle.kts
+          test -f android/app/build.gradle.kts
+          grep -q 'com.auramo.defense' android/app/build.gradle.kts
+
+      - name: Leer versión unificada desde pubspec.yaml
+        id: version
+        run: |
+          VERSION_LINE=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          VERSION_NAME=${VERSION_LINE%%+*}
+          VERSION_CODE=${VERSION_LINE##*+}
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Aura Mo $VERSION_NAME+$VERSION_CODE"
 
       - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter analyze
       - run: flutter test
-      - run: flutter build apk --release
+
+      - name: Preparar firma release desde GitHub Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "Release signing habilitado con keystore de secretos."
+          else
+            echo "Secretos de firma ausentes: assembleRelease usará firma debug local de CI."
+          fi
+
+      - name: Compilar APK release
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release
 
       - name: Subir APK descargable
         uses: actions/upload-artifact@v4
@@ -49,7 +78,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
+          tag_name: v${{ steps.version.outputs.name }}
           files: build/app/outputs/flutter-apk/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -46,15 +46,18 @@ class AppAuditor(private val context: Context) {
             val installerPkg = getInstallerPackage(packageName)
             val isSideloaded = isSideloadedSource(installerPkg)
             val installerName = formatInstallerName(installerPkg)
-            val permissions = getPermissionsList(packageInfo)
+            val permissionStates = getPermissionStates(packageInfo)
+            val permissions = permissionStates.map { it.name }
+            val grantedPermissions = permissionStates.filter { it.granted }.map { it.name }
+            val declaredOnlyPermissions = permissionStates.filter { !it.granted }.map { it.name }
             val hasAccessibility = accessibilityPackages.contains(packageName)
             val isDeviceAdmin = adminPackages.contains(packageName)
             val sha256Signature = getSignatureSha256(packageInfo)
-            val reasons = buildRiskReasons(
-                permissions, isSideloaded, hasAccessibility, isDeviceAdmin, targetSdk
+            val reasons = AppPermissionAudit.buildRiskReasons(
+                permissionStates, isSideloaded, hasAccessibility, isDeviceAdmin, targetSdk
             )
-            val riskScore = calculateRiskScore(
-                permissions, isSideloaded, hasAccessibility, isDeviceAdmin, targetSdk
+            val riskScore = AppPermissionAudit.calculateRiskScore(
+                permissionStates, isSideloaded, hasAccessibility, isDeviceAdmin, targetSdk
             )
 
             appList.add(
@@ -68,6 +71,15 @@ class AppAuditor(private val context: Context) {
                     "isSideloaded" to isSideloaded,
                     "riskScore" to riskScore,
                     "permissions" to permissions,
+                    "grantedPermissions" to grantedPermissions,
+                    "declaredOnlyPermissions" to declaredOnlyPermissions,
+                    "permissionDetails" to permissionStates.map {
+                        mapOf(
+                            "name" to it.name,
+                            "granted" to it.granted,
+                            "grantKnown" to it.grantKnown
+                        )
+                    },
                     "riskReasons" to reasons,
                     "hasAccessibility" to hasAccessibility,
                     "isDeviceAdmin" to isDeviceAdmin
@@ -146,25 +158,12 @@ class AppAuditor(private val context: Context) {
         }
     }
 
-    private fun getPermissionsList(packageInfo: PackageInfo): List<String> {
-        val requested = packageInfo.requestedPermissions ?: return emptyList()
-        val sensitivePermissions = listOf(
-            "android.permission.CAMERA",
-            "android.permission.RECORD_AUDIO",
-            "android.permission.ACCESS_FINE_LOCATION",
-            "android.permission.ACCESS_BACKGROUND_LOCATION",
-            "android.permission.READ_SMS",
-            "android.permission.RECEIVE_SMS",
-            "android.permission.SEND_SMS",
-            "android.permission.READ_CONTACTS",
-            "android.permission.READ_CALL_LOG",
-            "android.permission.REQUEST_INSTALL_PACKAGES",
-            "android.permission.SYSTEM_ALERT_WINDOW",
-            "android.permission.BIND_ACCESSIBILITY_SERVICE",
-            "android.permission.MANAGE_EXTERNAL_STORAGE",
-            "android.permission.READ_EXTERNAL_STORAGE"
+    private fun getPermissionStates(packageInfo: PackageInfo): List<AppPermissionAudit.PermissionState> {
+        return AppPermissionAudit.classify(
+            packageInfo.requestedPermissions,
+            packageInfo.requestedPermissionsFlags,
+            PackageInfo.REQUESTED_PERMISSION_GRANTED
         )
-        return requested.filter { sensitivePermissions.contains(it) }
     }
 
     private fun getActiveAccessibilityServices(): Set<String> {
@@ -188,57 +187,5 @@ class AppAuditor(private val context: Context) {
         } catch (_: Exception) {
             emptySet()
         }
-    }
-
-    private fun buildRiskReasons(
-        permissions: List<String>,
-        isSideloaded: Boolean,
-        hasAccessibility: Boolean,
-        isDeviceAdmin: Boolean,
-        targetSdk: Int
-    ): List<String> {
-        val reasons = mutableListOf<String>()
-        if (isSideloaded) reasons.add("Instalada fuera de tiendas verificadas (+25)")
-        if (hasAccessibility) reasons.add("Servicio de Accesibilidad activo (+30)")
-        if (isDeviceAdmin) reasons.add("Privilegios de Administrador de dispositivo (+20)")
-        if (targetSdk < 29) reasons.add("Target SDK antiguo API $targetSdk (+15)")
-        if (permissions.contains("android.permission.REQUEST_INSTALL_PACKAGES")) {
-            reasons.add("Puede instalar otros APK (+15)")
-        }
-        if (permissions.contains("android.permission.SYSTEM_ALERT_WINDOW")) {
-            reasons.add("Superposición de pantalla / Overlay (+15)")
-        }
-        if (permissions.contains("android.permission.READ_SMS") ||
-            permissions.contains("android.permission.RECEIVE_SMS")
-        ) {
-            reasons.add("Lectura de SMS / códigos OTP (+15)")
-        }
-        if (permissions.contains("android.permission.ACCESS_BACKGROUND_LOCATION")) {
-            reasons.add("Ubicación en segundo plano (+15)")
-        }
-        return reasons
-    }
-
-    private fun calculateRiskScore(
-        permissions: List<String>,
-        isSideloaded: Boolean,
-        hasAccessibility: Boolean,
-        isDeviceAdmin: Boolean,
-        targetSdk: Int
-    ): Int {
-        var score = 5
-        if (isSideloaded) score += 25
-        if (hasAccessibility) score += 30
-        if (isDeviceAdmin) score += 20
-        if (targetSdk < 29) score += 15
-        if (permissions.contains("android.permission.REQUEST_INSTALL_PACKAGES")) score += 15
-        if (permissions.contains("android.permission.SYSTEM_ALERT_WINDOW")) score += 15
-        if (permissions.contains("android.permission.READ_SMS") ||
-            permissions.contains("android.permission.RECEIVE_SMS")
-        ) score += 15
-        if (permissions.contains("android.permission.RECORD_AUDIO")) score += 10
-        if (permissions.contains("android.permission.CAMERA")) score += 10
-        if (permissions.contains("android.permission.ACCESS_BACKGROUND_LOCATION")) score += 15
-        return score.coerceAtMost(100)
     }
 }
