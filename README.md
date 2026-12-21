@@ -39,7 +39,7 @@ Si el usuario deniega ubicación / Wi-Fi cercano, la pantalla Wi-Fi/TLS lo indic
 
 ## Compilación local
 
-Requisitos: Flutter stable, JDK 17, Android SDK (`minSdk 24`).
+Requisitos: Flutter stable 3.47 o posterior (Material UI en `package:material_ui`), JDK 17, Android SDK (`minSdk 24`).
 
 ```bash
 flutter pub get

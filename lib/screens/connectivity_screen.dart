@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/android_bridge.dart';
 import '../theme/aura_theme.dart';
 import '../widgets/neural_telemetry_wave.dart';

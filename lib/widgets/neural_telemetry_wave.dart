@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme/aura_theme.dart';
 
 class NeuralTelemetryWave extends StatefulWidget {
