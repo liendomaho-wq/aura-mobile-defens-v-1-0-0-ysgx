@@ -16,9 +16,12 @@ class NetworkGuardScreen extends StatefulWidget {
 
 class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
   bool _isVpnActive = false;
+  bool _togglingVpn = false;
   int _totalQueries = 0;
   int _blockedQueries = 0;
   String _upstreamDns = '1.1.1.1';
+  String? _vpnError;
+  String? _rulesError;
   List<String> _customBlocked = [];
   List<String> _customAllowed = [];
   List<DnsLogItem> _recentLogs = [];
@@ -44,6 +47,12 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
     final rules = await AndroidBridge.getVpnRules();
     if (!mounted) return;
     setState(() {
+      if (rules['available'] == false) {
+        _rulesError = rules['error']?.toString() ??
+            'No se pudieron leer las reglas DNS nativas.';
+        return;
+      }
+      _rulesError = null;
       _customBlocked = (rules['blocked'] as List<dynamic>? ?? [])
           .map((e) => e.toString())
           .toList();
@@ -64,10 +73,15 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
         if (data['upstreamDns'] != null) {
           _upstreamDns = data['upstreamDns'].toString();
         }
-        if (data['status'] == 'ACTIVE') {
+        if (data['tunnelEstablished'] == true || data['status'] == 'ACTIVE') {
           _isVpnActive = true;
+          _vpnError = null;
         } else if (data['status'] == 'INACTIVE') {
           _isVpnActive = false;
+        }
+        final startError = data['lastStartError']?.toString() ?? '';
+        if (startError.isNotEmpty && !_isVpnActive) {
+          _vpnError = startError;
         }
         _recentLogs = rawLogs
             .whereType<Map>()
@@ -78,14 +92,34 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
   }
 
   Future<void> _toggleVpn(bool value) async {
+    setState(() {
+      _togglingVpn = true;
+      _vpnError = null;
+    });
     if (value) {
-      final success = await AndroidBridge.startVpn();
+      final result = await AndroidBridge.startVpn();
+      final active = await AndroidBridge.isVpnActive();
       if (!mounted) return;
-      setState(() => _isVpnActive = success);
+      setState(() {
+        _isVpnActive = active && result['tunnelEstablished'] == true;
+        _togglingVpn = false;
+        if (!_isVpnActive) {
+          _vpnError = result['error']?.toString().isNotEmpty == true
+              ? result['error'].toString()
+              : 'La interfaz TUN no quedó establecida.';
+        }
+      });
     } else {
       await AndroidBridge.stopVpn();
+      final active = await AndroidBridge.isVpnActive();
       if (!mounted) return;
-      setState(() => _isVpnActive = false);
+      setState(() {
+        _isVpnActive = active;
+        _togglingVpn = false;
+        if (active) {
+          _vpnError = 'El túnel TUN sigue activo tras solicitar la detención.';
+        }
+      });
     }
   }
 
@@ -168,7 +202,7 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                           const SizedBox(height: 6),
                           Text(
                             _isVpnActive
-                                ? 'PROTECCIÓN ACTIVA'
+                                ? 'TÚNEL TUN ACTIVO'
                                 : 'DESCONECTADO',
                             style: TextStyle(
                               color: _isVpnActive
@@ -179,18 +213,30 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                             ),
                           ),
                           Text(
-                            'Túnel DNS local -> $_upstreamDns',
+                            _isVpnActive
+                                ? 'Interfaz TUN establecida · DNS $_upstreamDns'
+                                : 'Túnel DNS local inactivo · $_upstreamDns',
                             style: const TextStyle(
                               color: AuraTheme.textMuted,
                               fontSize: 11,
                             ),
                           ),
+                          if (_vpnError != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              _vpnError!,
+                              style: const TextStyle(
+                                color: AuraTheme.alertRed,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                       Switch(
                         value: _isVpnActive,
-                        onChanged: _toggleVpn,
-                        activeColor: AuraTheme.neonCyan,
+                        onChanged: _togglingVpn ? null : _toggleVpn,
+                        activeThumbColor: AuraTheme.neonCyan,
                         activeTrackColor: AuraTheme.neonCyan.withAlpha(76),
                       ),
                     ],
@@ -233,6 +279,13 @@ class _NetworkGuardScreenState extends State<NetworkGuardScreen> {
                 ],
               ),
               const SizedBox(height: 18),
+              if (_rulesError != null) ...[
+                Text(
+                  _rulesError!,
+                  style: const TextStyle(color: AuraTheme.alertRed, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+              ],
               _buildDnsResolverCard(),
               const SizedBox(height: 16),
               _buildCustomRulesCard(),

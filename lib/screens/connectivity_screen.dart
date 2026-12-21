@@ -13,6 +13,7 @@ class ConnectivityScreen extends StatefulWidget {
 class _ConnectivityScreenState extends State<ConnectivityScreen> {
   bool _loading = true;
   Map<String, dynamic> _networkPosture = {};
+  String? _loadError;
   final TextEditingController _domainController =
       TextEditingController(text: 'google.com');
   bool _inspectingTls = false;
@@ -37,8 +38,17 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     if (!mounted) return;
     setState(() {
       _networkPosture = res;
+      _loadError = res['available'] == false
+          ? (res['error']?.toString() ??
+              'Inspector de red no disponible.')
+          : null;
       _loading = false;
     });
+  }
+
+  Future<void> _requestWifiPermissions() async {
+    await AndroidBridge.requestWifiPermissions();
+    await _fetchData();
   }
 
   Future<void> _runTlsCheck([String? customDomain]) async {
@@ -104,6 +114,26 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
                   label: 'WIFI & TLS INSPECTION ENGINE',
                 ),
                 const SizedBox(height: 16),
+                if (_loadError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AuraTheme.alertWarning.withAlpha(28),
+                      borderRadius: BorderRadius.circular(12),
+                      border:
+                          Border.all(color: AuraTheme.alertWarning.withAlpha(90)),
+                    ),
+                    child: Text(
+                      _loadError!,
+                      style: const TextStyle(
+                        color: AuraTheme.alertWarning,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _buildNetworkCard(),
                 const SizedBox(height: 16),
                 _buildPostureCard(),
@@ -128,6 +158,10 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
     final freq = (_networkPosture['wifiFreqMhz'] as num?)?.toInt() ?? 0;
     final speed = (_networkPosture['wifiLinkMbps'] as num?)?.toInt() ?? 0;
     final hasProxy = proxy != 'Ninguno' && proxy.isNotEmpty;
+    final wifiPermissionGranted =
+        _networkPosture['wifiPermissionGranted'] != false;
+    final vpnActive = _networkPosture['vpnActive'] == true;
+    final unavailable = _loadError != null;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -159,7 +193,9 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  captive ? 'PORTAL CAUTIVO' : 'RED VERIFICADA',
+                  unavailable
+                      ? 'SIN LECTURA'
+                      : (captive ? 'PORTAL CAUTIVO' : 'LECTURA REAL'),
                   style: TextStyle(
                     color: captive ? Colors.redAccent : AuraTheme.neonCyan,
                     fontSize: 10,
@@ -172,10 +208,38 @@ class _ConnectivityScreenState extends State<ConnectivityScreen> {
           const SizedBox(height: 12),
           _buildInfoRow(
             'Modo Conexión',
-            isWifi ? 'Wi-Fi Activo' : 'Red Celular / Ninguna',
+            unavailable
+                ? 'No disponible'
+                : (isWifi
+                    ? 'Wi-Fi Activo'
+                    : (_networkPosture['isCellular'] == true
+                        ? 'Red Celular'
+                        : 'Sin red física')),
           ),
+          if (vpnActive)
+            _buildInfoRow('VPN local', 'Activa · inspeccionando red física'),
           _buildInfoRow('SSID / Red', ssid),
-          _buildInfoRow('Protocolo Cifrado', sec),
+          _buildInfoRow(
+            'Protocolo Cifrado',
+            sec,
+            alert: sec == 'Abierta' || sec == 'WEP' || sec == 'Desconocido',
+          ),
+          if (isWifi && !wifiPermissionGranted) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Android oculta el SSID y el tipo de cifrado sin permiso de ubicación o Wi-Fi cercano. Aura Mo no inventa esos datos.',
+              style: TextStyle(color: AuraTheme.alertWarning, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.wifi_find, size: 15),
+              label: const Text(
+                'Conceder permisos Wi-Fi',
+                style: TextStyle(fontSize: 11),
+              ),
+              onPressed: _requestWifiPermissions,
+            ),
+          ],
           if (freq > 0)
             _buildInfoRow(
               'Banda / Enlace',

@@ -159,6 +159,25 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
                     minHeight: 2,
                   ),
                 ),
+              if (!_posture.available && _posture.error != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AuraTheme.alertWarning.withAlpha(28),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AuraTheme.alertWarning.withAlpha(90)),
+                  ),
+                  child: Text(
+                    _posture.error!,
+                    style: const TextStyle(
+                      color: AuraTheme.alertWarning,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               Container(
                 decoration: AuraTheme.glassDecoration,
@@ -199,7 +218,9 @@ class _PulseHomeScreenState extends State<PulseHomeScreen> {
                             border: Border.all(color: scoreColor.withAlpha(90)),
                           ),
                           child: Text(
-                            '${_posture.score} / 100',
+                            _posture.available
+                                ? '${_posture.score} / 100'
+                                : 'N/D',
                             style: TextStyle(
                               color: scoreColor,
                               fontWeight: FontWeight.bold,

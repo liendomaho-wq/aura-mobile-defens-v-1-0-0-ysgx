@@ -16,6 +16,7 @@ class AppAuditScreen extends StatefulWidget {
 
 class _AppAuditScreenState extends State<AppAuditScreen> {
   bool _isLoading = true;
+  String? _loadError;
   List<AppAuditItem> _apps = [];
   AuditFilter _activeFilter = AuditFilter.all;
   String _searchQuery = '';
@@ -29,10 +30,20 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
   Future<void> _loadApps() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
-    final apps = await AndroidBridge.fetchInstalledApps();
+    final result = await AndroidBridge.fetchInstalledAppsResult();
     if (!mounted) return;
     setState(() {
-      _apps = apps;
+      if (result['available'] == true) {
+        _loadError = null;
+        _apps = (result['apps'] as List<dynamic>? ?? [])
+            .whereType<Map>()
+            .map((e) => AppAuditItem.fromMap(Map<String, dynamic>.from(e)))
+            .toList();
+      } else {
+        _apps = [];
+        _loadError = result['error']?.toString() ??
+            'No se pudo auditar las apps instaladas.';
+      }
       _isLoading = false;
     });
   }
@@ -149,7 +160,7 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  'Permisos Sensibles (${app.permissions.length}):',
+                  'Permisos sensibles (${app.permissions.length}): concedidos vs declarados',
                   style: const TextStyle(
                     color: AuraTheme.cyanNeon,
                     fontWeight: FontWeight.bold,
@@ -167,14 +178,28 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
                             style: TextStyle(color: Colors.white54, fontSize: 12),
                           )
                         ]
-                      : app.permissions
-                          .map(
+                      : [
+                          ...app.grantedPermissions.map(
                             (p) => _buildTag(
-                              p.replaceAll('android.permission.', ''),
+                              '${p.replaceAll('android.permission.', '')} · concedido',
+                              Colors.orangeAccent,
+                            ),
+                          ),
+                          ...app.declaredOnlyPermissions.map(
+                            (p) => _buildTag(
+                              '${p.replaceAll('android.permission.', '')} · declarado',
                               Colors.white70,
                             ),
-                          )
-                          .toList(),
+                          ),
+                          if (app.grantedPermissions.isEmpty &&
+                              app.declaredOnlyPermissions.isEmpty)
+                            ...app.permissions.map(
+                              (p) => _buildTag(
+                                '${p.replaceAll('android.permission.', '')} · declarado',
+                                Colors.white70,
+                              ),
+                            ),
+                        ],
                 ),
                 const SizedBox(height: 18),
                 Row(
@@ -184,17 +209,17 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
                         icon: const Icon(Icons.content_copy, size: 16),
                         label: const Text('Copiar JSON'),
                         onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final navigator = Navigator.of(ctx);
                           await Clipboard.setData(
                             ClipboardData(text: jsonEncode(app.toJson())),
                           );
-                          if (mounted) {
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Ficha de app copiada en JSON'),
-                              ),
-                            );
-                          }
+                          navigator.pop();
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('Ficha de app copiada en JSON'),
+                            ),
+                          );
                         },
                       ),
                     ),
@@ -274,7 +299,9 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
                           color: AuraTheme.cyanCore,
                         ),
                       )
-                    : _filteredApps.isEmpty
+                    : _loadError != null
+                        ? _buildErrorState()
+                        : _filteredApps.isEmpty
                         ? _buildEmptyState()
                         : ListView.separated(
                             itemCount: _filteredApps.length,
@@ -485,9 +512,15 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
                   _buildTag('DEVICE ADMIN', Colors.redAccent),
                 if (app.targetSdk < 29)
                   _buildTag('SDK API ${app.targetSdk}', Colors.amberAccent),
-                ...app.permissions.take(6).map(
+                ...app.grantedPermissions.take(4).map(
                       (p) => _buildTag(
-                        p.replaceAll('android.permission.', ''),
+                        '${p.replaceAll('android.permission.', '')} · concedido',
+                        Colors.orangeAccent,
+                      ),
+                    ),
+                ...app.declaredOnlyPermissions.take(3).map(
+                      (p) => _buildTag(
+                        '${p.replaceAll('android.permission.', '')} · declarado',
                         Colors.white60,
                       ),
                     ),
@@ -553,6 +586,22 @@ class _AppAuditScreenState extends State<AppAuditScreen> {
           color: Colors.white.withAlpha(102),
           letterSpacing: 1.0,
           fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          _loadError ?? 'No se pudo auditar las apps instaladas.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: AuraTheme.alertWarning,
+            fontSize: 13,
+          ),
         ),
       ),
     );
